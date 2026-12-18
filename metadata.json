@@ -1,0 +1,6 @@
+{
+  "name": "ShopSteward CRM",
+  "description": "Fast calling-desk CRM for ShopSteward with manual phone and category entry, advance tracking in INR, timestamped notes, WhatsApp Click-to-Chat templates, and Supabase backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
