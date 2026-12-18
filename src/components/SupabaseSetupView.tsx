@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, Download, RefreshCw } from 'lucide-react';
 import { SUPABASE_SCHEMA_SQL } from '../lib/supabase';
 import { triggerTextDownload } from '../lib/format';
+import { BrandLogo } from './BrandLogo';
 
 interface SupabaseSetupViewProps {
   variant: 'missing_env' | 'missing_schema' | 'permission_denied';
@@ -42,9 +43,10 @@ export function SupabaseSetupView({
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="h-14 border-b border-slate-200 bg-white px-6 flex items-center justify-between gap-8">
-        <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-          ShopSteward
-        </span>
+        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+          <BrandLogo size="sm" decorative />
+          <span className="text-base font-bold tracking-tight text-slate-900">ShopSteward</span>
+        </div>
         <div className="flex items-center gap-4 shrink-0">
           {userEmail ? (
             <>

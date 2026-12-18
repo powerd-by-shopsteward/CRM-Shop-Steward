@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
+import { BrandLogo } from './BrandLogo';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
 
@@ -61,7 +62,10 @@ export function AuthView() {
   return (
     <div className="min-h-screen bg-slate-50 grid grid-cols-1 lg:grid-cols-12">
       <div className="hidden lg:flex lg:col-span-6 bg-white border-r border-slate-200 flex-col justify-between p-12 xl:p-16">
-        <span className="text-lg font-bold tracking-tight text-slate-900">ShopSteward</span>
+        <div className="flex items-center gap-2.5">
+          <BrandLogo size="md" decorative />
+          <span className="text-lg font-bold tracking-tight text-slate-900">ShopSteward</span>
+        </div>
 
         <div className="max-w-md space-y-6">
           <h1 className="text-3xl font-bold tracking-tight text-slate-900 text-balance leading-tight">
@@ -90,9 +94,10 @@ export function AuthView() {
       <div className="lg:col-span-6 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-sm bg-white border border-slate-200 rounded-md p-6 sm:p-8 space-y-6">
           <div className="space-y-1.5">
-            <span className="lg:hidden block text-base font-bold tracking-tight text-slate-900 mb-4">
-              ShopSteward
-            </span>
+            <div className="lg:hidden flex items-center gap-2.5 mb-4">
+              <BrandLogo size="md" decorative />
+              <span className="text-base font-bold tracking-tight text-slate-900">ShopSteward</span>
+            </div>
             <h2 className="text-xl font-semibold tracking-tight text-slate-900">
               {mode === 'signin'
                 ? 'Sign in'

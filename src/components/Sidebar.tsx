@@ -16,6 +16,7 @@ import {
   type LeadStatus,
   type SidebarFilter,
 } from '../types/crm';
+import { BrandLogo } from './BrandLogo';
 
 export interface FilterCounts {
   all: number;
@@ -101,9 +102,12 @@ export function Sidebar({
           }`}
         >
           {!isCompact && (
-            <span className="text-base font-bold tracking-tight text-white whitespace-nowrap truncate pl-1">
-              ShopSteward
-            </span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandLogo size="sm" onDark decorative />
+              <span className="text-base font-bold tracking-tight text-white whitespace-nowrap truncate">
+                ShopSteward
+              </span>
+            </div>
           )}
 
           <button
@@ -111,10 +115,13 @@ export function Sidebar({
             onClick={onToggleCollapse}
             title={isCompact ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={isCompact ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden lg:inline-flex items-center justify-center w-8 h-8 text-emerald-100/80 hover:text-white hover:bg-white/10 rounded-md transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-200"
+            className="group hidden lg:inline-flex items-center justify-center w-8 h-8 text-emerald-100/80 hover:text-white hover:bg-white/10 rounded-md transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-200"
           >
             {isCompact ? (
-              <PanelLeftOpen className="w-4 h-4" />
+              <>
+                <BrandLogo size="sm" onDark decorative className="group-hover:hidden group-focus-visible:hidden" />
+                <PanelLeftOpen className="w-4 h-4 hidden group-hover:block group-focus-visible:block" />
+              </>
             ) : (
               <PanelLeftClose className="w-4 h-4" />
             )}

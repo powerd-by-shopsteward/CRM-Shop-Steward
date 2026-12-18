@@ -57,6 +57,7 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { DeliverModal } from './components/DeliverModal';
 import { EmailModal } from './components/EmailModal';
 import { TemplatesView } from './components/TemplatesView';
+import { BrandLogo } from './components/BrandLogo';
 
 const CATEGORY_DATALIST_ID = 'shopsteward-category-suggestions';
 
@@ -774,7 +775,8 @@ export default function App() {
   // Gate 1: Waiting for Supabase auth session check
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-6">
+        <BrandLogo size="lg" />
         <p className="text-sm text-slate-500">Loading ShopSteward...</p>
       </div>
     );
@@ -888,6 +890,7 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0 truncate">
+              <BrandLogo size="xs" decorative className="lg:hidden" />
               <span className="text-slate-500 hidden sm:inline">ShopSteward</span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
                 /
