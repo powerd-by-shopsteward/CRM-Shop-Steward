@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type RefObject } from 'react';
 import { Plus } from 'lucide-react';
 import {
-  CUSTOMER_STATUSES,
+  LEAD_STATUSES,
   type CreateCustomerInput,
   type CustomerStatus,
 } from '../types/crm';
@@ -32,7 +32,7 @@ export function QuickAddRow({
   const [error, setError] = useState<string | null>(null);
   const [duplicateE164, setDuplicateE164] = useState<string | null>(null);
 
-  const showAdvance = status === 'advance' || status === 'confirmed';
+  const showAdvance = status === 'advance';
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -78,7 +78,7 @@ export function QuickAddRow({
         setError(err.message);
         setDuplicateE164(normalized.e164);
       } else {
-        setError(err instanceof Error ? err.message : 'Could not add customer.');
+        setError(err instanceof Error ? err.message : 'Could not add lead.');
       }
     } finally {
       setSubmitting(false);
@@ -89,7 +89,7 @@ export function QuickAddRow({
     <form
       onSubmit={handleSubmit}
       className="bg-white/95 border border-emerald-900/15 rounded-md p-3.5 sm:p-4 space-y-2.5"
-      aria-label="Add customer"
+      aria-label="Add lead"
     >
       <div className="flex flex-col sm:grid sm:grid-cols-2 xl:flex xl:flex-row xl:flex-wrap gap-2.5 items-stretch xl:items-center">
         <div className="xl:w-48 shrink-0 flex items-center h-10 bg-slate-50 border border-slate-300 rounded-md focus-within:bg-white focus-within:border-emerald-900 focus-within:ring-2 focus-within:ring-emerald-900/15 overflow-hidden">
@@ -140,7 +140,7 @@ export function QuickAddRow({
           aria-label="Initial status"
           className="xl:w-40 shrink-0 h-10 px-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-300 rounded-md focus:bg-white focus:outline-none focus:border-emerald-900 focus:ring-2 focus:ring-emerald-900/15"
         >
-          {CUSTOMER_STATUSES.map((s) => (
+          {LEAD_STATUSES.map((s) => (
             <option key={s.value} value={s.value}>
               {s.label}
             </option>

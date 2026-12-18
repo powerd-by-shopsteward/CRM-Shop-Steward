@@ -4,11 +4,12 @@ import {
   Copy,
   MessageCircle,
   MessageSquare,
+  PackageCheck,
   PhoneCall,
   Trash2,
 } from 'lucide-react';
 import {
-  CUSTOMER_STATUSES,
+  LEAD_STATUSES,
   STATUS_MAP,
   type Customer,
   type CustomerStatus,
@@ -31,6 +32,7 @@ interface CustomerRowProps {
   onDelete: (id: string) => Promise<void>;
   onOpenNotes: (customer: Customer) => void;
   onOpenWhatsApp: (customer: Customer) => void;
+  onDeliver: (customer: Customer) => void;
 }
 
 export function CustomerRow({
@@ -41,6 +43,7 @@ export function CustomerRow({
   onDelete,
   onOpenNotes,
   onOpenWhatsApp,
+  onDeliver,
 }: CustomerRowProps) {
   const [nameDraft, setNameDraft] = useState(customer.name);
   const [categoryDraft, setCategoryDraft] = useState(customer.category);
@@ -68,7 +71,8 @@ export function CustomerRow({
   }, [customer.advance_amount, editingAdvance]);
 
   const statusMeta = STATUS_MAP[customer.status];
-  const isAdvanceEditable = customer.status === 'advance' || customer.status === 'confirmed';
+  const isAdvanceEditable = customer.status === 'advance';
+  const canDeliver = customer.status === 'advance' && customer.advance_amount > 0;
   const nextCall = formatNextCallDisplay(customer.next_followup_at);
 
   async function commitPatch(patch: UpdateCustomerInput) {
@@ -343,7 +347,7 @@ export function CustomerRow({
           aria-label={`Status for ${customer.phone_display}`}
           className={`h-8 text-sm font-medium bg-transparent border border-transparent hover:border-slate-300 focus:border-emerald-900 focus:bg-white rounded px-1.5 -ml-1.5 focus:outline-none ${statusMeta.textClass}`}
         >
-          {CUSTOMER_STATUSES.map((s) => (
+          {LEAD_STATUSES.map((s) => (
             <option key={s.value} value={s.value} className="text-slate-900 font-normal">
               {s.label}
             </option>
@@ -435,7 +439,7 @@ export function CustomerRow({
         </button>
       </td>
 
-      {/* WhatsApp & Delete */}
+      {/* Deliver, WhatsApp & Delete (leads only — no Mail/Gmail here) */}
       <td className="py-2.5 pl-2 pr-4 align-top text-right whitespace-nowrap min-w-[140px]">
         {confirmDelete ? (
           <div className="inline-flex items-center gap-1.5 h-8 text-xs">
@@ -457,6 +461,16 @@ export function CustomerRow({
           </div>
         ) : (
           <div className="inline-flex items-center justify-end gap-1.5 h-8">
+            {canDeliver && (
+              <button
+                type="button"
+                onClick={() => onDeliver(customer)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-md transition-colors whitespace-nowrap"
+              >
+                <PackageCheck className="w-3.5 h-3.5" />
+                Deliver
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenWhatsApp(customer)}
@@ -468,7 +482,7 @@ export function CustomerRow({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              title="Delete customer"
+              title="Delete lead"
               aria-label={`Delete ${customer.phone_display}`}
               className="p-1.5 text-slate-400 hover:text-red-700 rounded-md transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             >
@@ -489,6 +503,7 @@ export function CustomerCardMobile({
   onDelete,
   onOpenNotes,
   onOpenWhatsApp,
+  onDeliver,
 }: CustomerRowProps) {
   const [categoryDraft, setCategoryDraft] = useState(customer.category);
   const [advanceDraft, setAdvanceDraft] = useState(
@@ -505,7 +520,8 @@ export function CustomerCardMobile({
   }, [customer.advance_amount]);
 
   const statusMeta = STATUS_MAP[customer.status];
-  const isAdvanceEditable = customer.status === 'advance' || customer.status === 'confirmed';
+  const isAdvanceEditable = customer.status === 'advance';
+  const canDeliver = customer.status === 'advance' && customer.advance_amount > 0;
   const nextCall = formatNextCallDisplay(customer.next_followup_at);
 
   return (
@@ -531,7 +547,7 @@ export function CustomerCardMobile({
           aria-label={`Status for ${customer.phone_display}`}
           className={`h-9 px-2 text-sm font-medium bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:border-emerald-900 ${statusMeta.textClass}`}
         >
-          {CUSTOMER_STATUSES.map((s) => (
+          {LEAD_STATUSES.map((s) => (
             <option key={s.value} value={s.value} className="text-slate-900 font-normal">
               {s.label}
             </option>
@@ -647,11 +663,11 @@ export function CustomerCardMobile({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <button
           type="button"
           onClick={() => onOpenNotes(customer)}
-          className="inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md truncate max-w-[55%]"
+          className="inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md truncate"
         >
           <MessageSquare className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">
@@ -681,10 +697,24 @@ export function CustomerCardMobile({
             </>
           ) : (
             <>
+              {canDeliver && (
+                <button
+                  type="button"
+                  onClick={() => onDeliver(customer)}
+                  className="inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium text-white bg-emerald-900 rounded-md whitespace-nowrap"
+                >
+                  <PackageCheck className="w-3.5 h-3.5" />
+                  Deliver
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onOpenWhatsApp(customer)}
-                className="inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium text-white bg-emerald-900 rounded-md whitespace-nowrap"
+                className={`inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium rounded-md whitespace-nowrap ${
+                  canDeliver
+                    ? 'text-emerald-900 bg-white border border-slate-200'
+                    : 'text-white bg-emerald-900'
+                }`}
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 WhatsApp

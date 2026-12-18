@@ -30,6 +30,12 @@ export function WhatsAppModal({
 
   const recommendedTemplate = useMemo(() => {
     if (!customer || templates.length === 0) return null;
+    if (customer.status === 'confirmed') {
+      const renewalMatch = templates.find(
+        (t) => t.stage === 'confirmed' && t.title.toLowerCase().includes('renew'),
+      );
+      if (renewalMatch) return renewalMatch;
+    }
     return (
       templates.find((t) => t.stage === customer.status) ??
       templates.find((t) => t.stage === 'general') ??

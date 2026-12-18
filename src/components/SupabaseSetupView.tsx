@@ -83,15 +83,15 @@ export function SupabaseSetupView({
                 {isPermissionDenied
                   ? 'Update table permissions in Supabase'
                   : isMissingSchema
-                    ? 'Run the database schema in Supabase'
+                    ? 'Update the database schema in Supabase'
                     : 'Connect your Supabase project'}
               </h1>
               <p className="text-sm leading-6 text-slate-600">
                 {isPermissionDenied
                   ? 'Your tables exist, but your signed-in role needs table access grants. Copy and run the updated SQL script on the right once in Supabase SQL Editor — it is safe to re-run and keeps all existing data.'
                   : isMissingSchema
-                    ? 'Your Supabase account is connected, but the ShopSteward tables have not been created yet. Run the SQL script on the right once in your Supabase SQL Editor.'
-                    : 'ShopSteward CRM stores your customers, timestamped notes, and WhatsApp templates privately in your own Supabase project using Row Level Security.'}
+                    ? 'Your Supabase account is connected, and a schema update is required (for new subscription and email fields/tables). Run the SQL script on the right once in your Supabase SQL Editor — it is safe to re-run and keeps all existing leads, customers, and notes.'
+                    : 'ShopSteward CRM stores your leads, paying customers, timestamped notes, and message templates privately in your own Supabase project using Row Level Security.'}
               </p>
             </div>
 
@@ -113,7 +113,8 @@ export function SupabaseSetupView({
 
               <li className="space-y-1.5">
                 <h2 className="text-sm font-semibold text-slate-900">
-                  {isMissingSchema ? '01.' : '02.'} Create the tables and security rules
+                  {isMissingSchema ? '01.' : '02.'}{' '}
+                  {isMissingSchema ? 'Run the updated SQL script' : 'Create the tables and security rules'}
                 </h2>
                 <p className="text-sm leading-6 text-slate-600">
                   Open SQL Editor in Supabase, create a new query, paste the full script on the

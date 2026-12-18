@@ -243,6 +243,164 @@ export function isCustomerDueToday(customer: Customer): boolean {
   return customer.next_followup_at <= getTodayDateString();
 }
 
+export function isValidEmail(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 254) return false;
+  if (/[\r\n?&#/\\]/.test(trimmed)) return false;
+  return /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]{2,}$/.test(trimmed);
+}
+
+export function sanitizeEmailHeader(raw: string): string {
+  return raw.replace(/[\r\n]+/g, ' ').trim();
+}
+
+export function buildMailtoUrl(email: string, subject: string, body: string): string {
+  const cleanEmail = email.trim();
+  if (!isValidEmail(cleanEmail)) return '#';
+  const cleanSubject = sanitizeEmailHeader(subject);
+  const cleanBody = body.trim();
+  const parts: string[] = [];
+  if (cleanSubject) parts.push(`subject=${encodeURIComponent(cleanSubject)}`);
+  if (cleanBody) parts.push(`body=${encodeURIComponent(cleanBody)}`);
+  return parts.length > 0 ? `mailto:${cleanEmail}?${parts.join('&')}` : `mailto:${cleanEmail}`;
+}
+
+export function buildGmailComposeUrl(email: string, subject: string, body: string): string {
+  const cleanEmail = email.trim();
+  if (!isValidEmail(cleanEmail)) return '#';
+  const parts = [
+    'view=cm',
+    'fs=1',
+    `to=${encodeURIComponent(cleanEmail)}`,
+  ];
+  const cleanSubject = sanitizeEmailHeader(subject);
+  const cleanBody = body.trim();
+  if (cleanSubject) parts.push(`su=${encodeURIComponent(cleanSubject)}`);
+  if (cleanBody) parts.push(`body=${encodeURIComponent(cleanBody)}`);
+  return `https://mail.google.com/mail/?${parts.join('&')}`;
+}
+
+export function addDaysToDateString(dateStr: string, days: number): string {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((p) => Number.isNaN(p))) {
+    const fallback = new Date();
+    fallback.setDate(fallback.getDate() + Math.max(0, Math.round(days)));
+    return toLocalDateString(fallback);
+  }
+  const date = new Date(parts[0], parts[1] - 1, parts[2] + Math.round(days));
+  return toLocalDateString(date);
+}
+
+export function formatCalendarDate(dateStr: string | null): string {
+  if (!dateStr) return '—';
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((p) => Number.isNaN(p))) return '—';
+  const date = new Date(parts[0], parts[1] - 1, parts[2]);
+  return new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function parseSubscriptionDays(raw: string): { valid: boolean; value: number } {
+  const cleaned = raw.trim();
+  if (!/^\d+$/.test(cleaned)) return { valid: false, value: 0 };
+  const num = Number(cleaned);
+  if (!Number.isSafeInteger(num) || num < 1 || num > 3650) {
+    return { valid: false, value: 0 };
+  }
+  return { valid: true, value: num };
+}
+
+export interface SubscriptionStatusInfo {
+  state: 'none' | 'active' | 'renewing_soon' | 'expired';
+  daysLeft: number | null;
+  dayNumber: number | null;
+  totalDays: number;
+  primary: string;
+  hint: string | null;
+}
+
+export function getSubscriptionStatus(customer: Customer): SubscriptionStatusInfo {
+  if (!customer.subscription_renews_at) {
+    return {
+      state: 'none',
+      daysLeft: null,
+      dayNumber: null,
+      totalDays: customer.subscription_days || 0,
+      primary: 'No plan',
+      hint: null,
+    };
+  }
+
+  const today = getTodayDateString();
+  const daysLeft = diffCalendarDays(today, customer.subscription_renews_at);
+  const totalDays =
+    customer.subscription_days > 0
+      ? customer.subscription_days
+      : customer.subscription_start_at
+        ? Math.max(1, diffCalendarDays(customer.subscription_start_at, customer.subscription_renews_at))
+        : 0;
+
+  let dayNumber: number | null = null;
+  let startsInFuture = false;
+  if (customer.subscription_start_at && totalDays > 0) {
+    const elapsed = diffCalendarDays(customer.subscription_start_at, today) + 1;
+    if (elapsed < 1) {
+      startsInFuture = true;
+    } else {
+      dayNumber = Math.min(elapsed, totalDays);
+    }
+  }
+
+  if (daysLeft < 0) {
+    return {
+      state: 'expired',
+      daysLeft,
+      dayNumber: null,
+      totalDays,
+      primary: 'Expired',
+      hint: `${Math.abs(daysLeft)}d ago`,
+    };
+  }
+
+  if (daysLeft === 0) {
+    return {
+      state: 'renewing_soon',
+      daysLeft: 0,
+      dayNumber: totalDays > 0 ? totalDays : dayNumber,
+      totalDays,
+      primary: 'Renews today',
+      hint: 'Renew soon',
+    };
+  }
+
+  if (daysLeft <= 7) {
+    return {
+      state: 'renewing_soon',
+      daysLeft,
+      dayNumber,
+      totalDays,
+      primary: `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`,
+      hint: 'Renew soon',
+    };
+  }
+
+  return {
+    state: 'active',
+    daysLeft,
+    dayNumber,
+    totalDays,
+    primary: `${daysLeft} days left`,
+    hint: startsInFuture
+      ? `Starts ${formatCalendarDate(customer.subscription_start_at)}`
+      : dayNumber !== null && totalDays > 0
+        ? `Day ${dayNumber} of ${totalDays}`
+        : null,
+  };
+}
+
 /**
  * Escapes a single CSV field and neutralizes spreadsheet formula injection.
  */
@@ -261,6 +419,7 @@ export function buildCustomersCsv(customers: Customer[]): string {
   const headers = [
     'Phone',
     'Name',
+    'Email',
     'Category',
     'Status',
     'Advance (INR)',
@@ -275,6 +434,7 @@ export function buildCustomersCsv(customers: Customer[]): string {
   const rows = customers.map((c) => [
     escapeCsvField(c.phone_display),
     escapeCsvField(c.name),
+    escapeCsvField(c.email),
     escapeCsvField(c.category),
     escapeCsvField(c.status),
     escapeCsvField(c.advance_amount),
@@ -285,6 +445,52 @@ export function buildCustomersCsv(customers: Customer[]): string {
     escapeCsvField(c.latest_note ?? ''),
     escapeCsvField(formatFullDateTime(c.created_at)),
   ]);
+
+  return [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+}
+
+export function buildPayingCustomersCsv(customers: Customer[]): string {
+  const headers = [
+    'Phone',
+    'Name',
+    'Email',
+    'Category',
+    'Advance (INR)',
+    'Plan Price (INR)',
+    'Plan Days',
+    'Start Date',
+    'Renewal Date',
+    'Subscription Status',
+    'Delivered At',
+    'Last Email',
+    'Last WhatsApp',
+    'Notes Count',
+    'Latest Note',
+    'Created At',
+  ];
+
+  const rows = customers.map((c) => {
+    const sub = getSubscriptionStatus(c);
+    const statusLabel = sub.hint ? `${sub.primary} (${sub.hint})` : sub.primary;
+    return [
+      escapeCsvField(c.phone_display),
+      escapeCsvField(c.name),
+      escapeCsvField(c.email),
+      escapeCsvField(c.category),
+      escapeCsvField(c.advance_amount),
+      escapeCsvField(c.subscription_price),
+      escapeCsvField(c.subscription_days),
+      escapeCsvField(c.subscription_start_at ?? ''),
+      escapeCsvField(c.subscription_renews_at ?? ''),
+      escapeCsvField(statusLabel),
+      escapeCsvField(c.delivered_at ? formatFullDateTime(c.delivered_at) : ''),
+      escapeCsvField(c.last_email_at ? formatFullDateTime(c.last_email_at) : ''),
+      escapeCsvField(c.last_whatsapp_at ? formatFullDateTime(c.last_whatsapp_at) : ''),
+      escapeCsvField(c.notes_count),
+      escapeCsvField(c.latest_note ?? ''),
+      escapeCsvField(formatFullDateTime(c.created_at)),
+    ];
+  });
 
   return [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 }

@@ -18,7 +18,11 @@ import {
   type ActivePage,
   type CreateCustomerInput,
   type Customer,
-  type CustomerStatus,
+  type CustomerSortOption,
+  type CustomerSubFilter,
+  type EmailTemplate,
+  type EmailTemplateStage,
+  type LeadStatus,
   type SidebarFilter,
   type SortOption,
   type TemplateStage,
@@ -26,10 +30,14 @@ import {
   type WhatsAppTemplate,
 } from './types/crm';
 import {
+  addDaysToDateString,
   buildCustomersCsv,
+  buildPayingCustomersCsv,
   computeRecommendedNextCall,
+  formatCalendarDate,
   formatINR,
   formatNextCallDisplay,
+  getSubscriptionStatus,
   getTodayDateString,
   isCustomerDueToday,
   triggerTextDownload,
@@ -39,8 +47,15 @@ import { AuthView } from './components/AuthView';
 import { Sidebar, type FilterCounts } from './components/Sidebar';
 import { QuickAddRow } from './components/QuickAddRow';
 import { CustomerCardMobile, CustomerRow } from './components/CustomerRow';
+import {
+  PayingCustomerCardMobile,
+  PayingCustomerRow,
+  QuickAddCustomerRow,
+} from './components/PayingCustomerRow';
 import { NotesDrawer } from './components/NotesDrawer';
 import { WhatsAppModal } from './components/WhatsAppModal';
+import { DeliverModal } from './components/DeliverModal';
+import { EmailModal } from './components/EmailModal';
 import { TemplatesView } from './components/TemplatesView';
 
 const CATEGORY_DATALIST_ID = 'shopsteward-category-suggestions';
@@ -52,6 +67,7 @@ export default function App() {
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
+  const [emailTemplates, setEmailTemplates] = useState<EmailTemplate[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [schemaIssue, setSchemaIssue] = useState<'missing_schema' | 'permission_denied' | null>(
     null,
@@ -59,11 +75,19 @@ export default function App() {
   const [dataError, setDataError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const [activePage, setActivePage] = useState<ActivePage>('customers');
+  const [activePage, setActivePage] = useState<ActivePage>('leads');
   const [activeFilter, setActiveFilter] = useState<SidebarFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
+
+  const [customerSubFilter, setCustomerSubFilter] = useState<CustomerSubFilter>('all');
+  const [customerCategoryFilter, setCustomerCategoryFilter] = useState<string>('all');
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [customerSortBy, setCustomerSortBy] = useState<CustomerSortOption>('renewing_soon');
+
+  const [templatesInitialTab, setTemplatesInitialTab] = useState<'whatsapp' | 'email'>('whatsapp');
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -75,15 +99,21 @@ export default function App() {
 
   const [notesCustomerId, setNotesCustomerId] = useState<string | null>(null);
   const [whatsAppCustomerId, setWhatsAppCustomerId] = useState<string | null>(null);
+  const [emailCustomerId, setEmailCustomerId] = useState<string | null>(null);
+  const [deliverTarget, setDeliverTarget] = useState<{
+    customer: Customer;
+    mode: 'deliver' | 'renew' | 'start';
+  } | null>(null);
   const [highlightedPhone, setHighlightedPhone] = useState<string | null>(null);
 
   const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  const customerPhoneInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
 
   useEffect(() => {
@@ -116,9 +146,12 @@ export default function App() {
       if (!nextSession) {
         setCustomers([]);
         setTemplates([]);
+        setEmailTemplates([]);
         setSchemaIssue(null);
         setNotesCustomerId(null);
         setWhatsAppCustomerId(null);
+        setEmailCustomerId(null);
+        setDeliverTarget(null);
       }
     });
 
@@ -146,19 +179,21 @@ export default function App() {
     setDataError(null);
     setSchemaIssue(null);
     try {
-      const [customerRows, templateRows] = await Promise.all([
+      const [customerRows, templateRows, emailTemplateRows] = await Promise.all([
         repo.listCustomers(),
         repo.listTemplates(),
+        repo.listEmailTemplates(),
       ]);
       setCustomers(customerRows);
       setTemplates(templateRows);
+      setEmailTemplates(emailTemplateRows);
     } catch (err) {
       if (err instanceof CrmError && err.code === 'MISSING_SCHEMA') {
         setSchemaIssue('missing_schema');
       } else if (err instanceof CrmError && err.code === 'PERMISSION_DENIED') {
         setSchemaIssue('permission_denied');
       } else {
-        setDataError(err instanceof Error ? err.message : 'Unable to load customer data.');
+        setDataError(err instanceof Error ? err.message : 'Unable to load workspace data.');
       }
     } finally {
       setLoadingData(false);
@@ -169,6 +204,16 @@ export default function App() {
     void loadWorkspace();
   }, [loadWorkspace]);
 
+  const leads = useMemo(
+    () => customers.filter((c) => c.status !== 'confirmed'),
+    [customers],
+  );
+
+  const payingCustomers = useMemo(
+    () => customers.filter((c) => c.status === 'confirmed'),
+    [customers],
+  );
+
   const uniqueCategories = useMemo(() => {
     const set = new Set<string>();
     for (const c of customers) {
@@ -177,26 +222,49 @@ export default function App() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [customers]);
 
+  const customerStats = useMemo(() => {
+    let active = 0;
+    let renewingSoon = 0;
+    let expired = 0;
+    let totalValue = 0;
+    for (const c of payingCustomers) {
+      const sub = getSubscriptionStatus(c);
+      if (sub.state === 'active') active += 1;
+      else if (sub.state === 'renewing_soon') renewingSoon += 1;
+      else if (sub.state === 'expired') expired += 1;
+      if (c.subscription_price > 0) totalValue += c.subscription_price;
+    }
+    return {
+      total: payingCustomers.length,
+      active,
+      renewingSoon,
+      expired,
+      totalValue,
+    };
+  }, [payingCustomers]);
+
   const counts: FilterCounts = useMemo(() => {
-    const byStatus: Record<CustomerStatus, number> = {
+    const byStatus: Record<LeadStatus, number> = {
       new: 0,
       interested: 0,
       hold: 0,
       advance: 0,
-      confirmed: 0,
       not_interested: 0,
     };
     let dueToday = 0;
-    for (const c of customers) {
-      byStatus[c.status] += 1;
+    for (const c of leads) {
+      const key = c.status as LeadStatus;
+      byStatus[key] += 1;
       if (isCustomerDueToday(c)) dueToday += 1;
     }
     return {
-      all: customers.length,
+      all: leads.length,
       due_today: dueToday,
+      customers: payingCustomers.length,
+      renewingOrExpired: customerStats.renewingSoon + customerStats.expired,
       byStatus,
     };
-  }, [customers]);
+  }, [leads, payingCustomers.length, customerStats.renewingSoon, customerStats.expired]);
 
   const totalAdvanceCollected = useMemo(() => {
     let sum = 0;
@@ -208,11 +276,11 @@ export default function App() {
     return sum;
   }, [customers]);
 
-  const visibleCustomers = useMemo(() => {
+  const visibleLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
 
-    const filtered = customers.filter((c) => {
+    const filtered = leads.filter((c) => {
       if (activeFilter === 'due_today' && !isCustomerDueToday(c)) return false;
       if (activeFilter !== 'all' && activeFilter !== 'due_today' && c.status !== activeFilter) {
         return false;
@@ -254,7 +322,61 @@ export default function App() {
       return b.advance_amount - a.advance_amount || b.created_at.localeCompare(a.created_at);
     });
     return sorted;
-  }, [customers, activeFilter, categoryFilter, searchQuery, sortBy]);
+  }, [leads, activeFilter, categoryFilter, searchQuery, sortBy]);
+
+  const visiblePayingCustomers = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
+
+    const filtered = payingCustomers.filter((c) => {
+      if (customerSubFilter !== 'all') {
+        const sub = getSubscriptionStatus(c);
+        if (sub.state !== customerSubFilter) return false;
+      }
+      if (customerCategoryFilter === '__uncategorized__' && c.category.trim() !== '') return false;
+      if (
+        customerCategoryFilter !== 'all' &&
+        customerCategoryFilter !== '__uncategorized__' &&
+        c.category.trim().toLowerCase() !== customerCategoryFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      if (c.name.toLowerCase().includes(q)) return true;
+      if (c.email.toLowerCase().includes(q)) return true;
+      if (c.category.toLowerCase().includes(q)) return true;
+      if (c.phone_display.toLowerCase().includes(q)) return true;
+      if (qDigits && c.phone_e164.replace(/\D/g, '').includes(qDigits)) return true;
+      if (c.latest_note && c.latest_note.toLowerCase().includes(q)) return true;
+      return false;
+    });
+
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (customerSortBy === 'renewing_soon') {
+        if (!a.subscription_renews_at && !b.subscription_renews_at) {
+          return (b.delivered_at ?? b.created_at).localeCompare(a.delivered_at ?? a.created_at);
+        }
+        if (!a.subscription_renews_at) return 1;
+        if (!b.subscription_renews_at) return -1;
+        return a.subscription_renews_at.localeCompare(b.subscription_renews_at);
+      }
+      if (customerSortBy === 'newest_delivered') {
+        return (b.delivered_at ?? b.created_at).localeCompare(a.delivered_at ?? a.created_at);
+      }
+      return (
+        b.subscription_price - a.subscription_price ||
+        (b.delivered_at ?? b.created_at).localeCompare(a.delivered_at ?? a.created_at)
+      );
+    });
+    return sorted;
+  }, [
+    payingCustomers,
+    customerSubFilter,
+    customerCategoryFilter,
+    customerSearch,
+    customerSortBy,
+  ]);
 
   const notesCustomer = useMemo(
     () => customers.find((c) => c.id === notesCustomerId) ?? null,
@@ -266,11 +388,18 @@ export default function App() {
     [customers, whatsAppCustomerId],
   );
 
+  // Guard: Email modal only opens for paying customers (never for leads).
+  const emailCustomer = useMemo(
+    () =>
+      customers.find((c) => c.id === emailCustomerId && c.status === 'confirmed') ?? null,
+    [customers, emailCustomerId],
+  );
+
   async function handleCreateCustomer(input: CreateCustomerInput) {
     if (!repo) return;
     let payload = input;
     let autoNext: { date: string; days: number } | null = null;
-    if (input.last_call_at && !input.next_followup_at) {
+    if (input.status !== 'confirmed' && input.last_call_at && !input.next_followup_at) {
       autoNext = computeRecommendedNextCall({
         status: input.status,
         callAtIso: input.last_call_at,
@@ -282,6 +411,18 @@ export default function App() {
 
     const created = await repo.createCustomer(payload);
     setCustomers((prev) => [created, ...prev]);
+
+    if (created.status === 'confirmed') {
+      if (created.subscription_renews_at && created.subscription_days > 0) {
+        showToast(
+          `Added customer ${created.phone_display} · ${created.subscription_days}-day plan started`,
+        );
+      } else {
+        showToast(`Added customer ${created.phone_display}`);
+      }
+      return;
+    }
+
     if (
       activeFilter !== 'all' &&
       !(activeFilter === 'due_today' && isCustomerDueToday(created)) &&
@@ -354,26 +495,95 @@ export default function App() {
             : c,
         ),
       );
-      if (scheduledNote) {
+      if (existing?.status === 'confirmed' && patch.status && patch.status !== 'confirmed') {
+        showToast('Moved back to All leads');
+      } else if (scheduledNote) {
         showToast(scheduledNote);
       }
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Could not update customer.');
+      setDataError(err instanceof Error ? err.message : 'Could not update record.');
       throw err;
+    }
+  }
+
+  async function handleConfirmDeliverOrRenew(price: number, days: number, startDate: string) {
+    if (!repo || !deliverTarget) return;
+    const { customer: target, mode } = deliverTarget;
+    const renewsAt = addDaysToDateString(startDate, days);
+    const nowIso = new Date().toISOString();
+
+    const patch: UpdateCustomerInput = {
+      status: 'confirmed',
+      subscription_price: price,
+      subscription_days: days,
+      subscription_start_at: startDate,
+      subscription_renews_at: renewsAt,
+      next_followup_at: null,
+    };
+    if (mode === 'deliver' || !target.delivered_at) {
+      patch.delivered_at = nowIso;
+    }
+
+    const updated = await repo.updateCustomer(target.id, patch);
+
+    const renewalLabel = formatCalendarDate(renewsAt);
+    const noteBody =
+      mode === 'deliver'
+        ? `Delivered & moved to Customers. Subscription: ${formatINR(price)} for ${days} ${
+            days === 1 ? 'day' : 'days'
+          } (renews ${renewalLabel}).`
+        : mode === 'renew'
+          ? `Subscription renewed: ${formatINR(price)} for ${days} ${
+              days === 1 ? 'day' : 'days'
+            } (starts ${formatCalendarDate(startDate)}, renews ${renewalLabel}).`
+          : `Subscription started: ${formatINR(price)} for ${days} ${
+              days === 1 ? 'day' : 'days'
+            } (renews ${renewalLabel}).`;
+
+    let createdNote: { body: string; created_at: string } | null = null;
+    try {
+      const note = await repo.addNote(target.id, noteBody);
+      createdNote = { body: note.body, created_at: note.created_at };
+    } catch {
+      // Non-blocking: subscription change is already saved.
+    }
+
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === target.id
+          ? {
+              ...updated,
+              notes_count: c.notes_count + (createdNote ? 1 : 0),
+              latest_note: createdNote ? createdNote.body : c.latest_note,
+              latest_note_at: createdNote ? createdNote.created_at : c.latest_note_at,
+            }
+          : c,
+      ),
+    );
+
+    if (mode === 'deliver') {
+      showToast(`Moved to Customers · ${days}-day countdown started`);
+    } else if (mode === 'renew') {
+      showToast(`Subscription renewed until ${renewalLabel}`);
+    } else {
+      showToast(`Subscription started · ${days} days`);
     }
   }
 
   async function handleDeleteCustomer(id: string) {
     if (!repo) return;
+    const existing = customers.find((c) => c.id === id);
     setDataError(null);
     try {
       await repo.deleteCustomer(id);
       setCustomers((prev) => prev.filter((c) => c.id !== id));
       if (notesCustomerId === id) setNotesCustomerId(null);
       if (whatsAppCustomerId === id) setWhatsAppCustomerId(null);
-      showToast('Customer deleted');
+      if (emailCustomerId === id) setEmailCustomerId(null);
+      if (deliverTarget?.customer.id === id) setDeliverTarget(null);
+      showToast(existing?.status === 'confirmed' ? 'Customer deleted' : 'Lead deleted');
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Could not delete customer.');
+      setDataError(err instanceof Error ? err.message : 'Could not delete record.');
     }
   }
 
@@ -414,6 +624,30 @@ export default function App() {
     }
   }
 
+  async function handleLogEmail(input: {
+    customerId: string;
+    channel: 'mail_app' | 'gmail' | 'copied';
+    templateTitle: string;
+    subject: string;
+    messageBody: string;
+  }) {
+    if (!repo) return;
+    try {
+      const entry = await repo.addEmailLog(input);
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === input.customerId ? { ...c, last_email_at: entry.created_at } : c,
+        ),
+      );
+    } catch {
+      // Non-blocking: do not stop the user from opening Gmail or Mail app.
+    }
+  }
+
+  async function handleSaveCustomerEmail(customerId: string, email: string) {
+    await handleUpdateCustomer(customerId, { email });
+  }
+
   async function handleCreateTemplate(input: {
     title: string;
     stage: TemplateStage;
@@ -422,7 +656,7 @@ export default function App() {
     if (!repo) return;
     const created = await repo.createTemplate(input);
     setTemplates((prev) => [...prev, created]);
-    showToast('Template saved');
+    showToast('WhatsApp template saved');
   }
 
   async function handleUpdateTemplate(
@@ -432,36 +666,87 @@ export default function App() {
     if (!repo) return;
     const updated = await repo.updateTemplate(id, patch);
     setTemplates((prev) => prev.map((t) => (t.id === id ? updated : t)));
-    showToast('Template updated');
+    showToast('WhatsApp template updated');
   }
 
   async function handleDeleteTemplate(id: string) {
     if (!repo) return;
     await repo.deleteTemplate(id);
     setTemplates((prev) => prev.filter((t) => t.id !== id));
-    showToast('Template deleted');
+    showToast('WhatsApp template deleted');
+  }
+
+  async function handleCreateEmailTemplate(input: {
+    title: string;
+    stage: EmailTemplateStage;
+    subject: string;
+    body: string;
+  }) {
+    if (!repo) return;
+    const created = await repo.createEmailTemplate(input);
+    setEmailTemplates((prev) => [...prev, created]);
+    showToast('Email template saved');
+  }
+
+  async function handleUpdateEmailTemplate(
+    id: string,
+    patch: { title: string; stage: EmailTemplateStage; subject: string; body: string },
+  ) {
+    if (!repo) return;
+    const updated = await repo.updateEmailTemplate(id, patch);
+    setEmailTemplates((prev) => prev.map((t) => (t.id === id ? updated : t)));
+    showToast('Email template updated');
+  }
+
+  async function handleDeleteEmailTemplate(id: string) {
+    if (!repo) return;
+    await repo.deleteEmailTemplate(id);
+    setEmailTemplates((prev) => prev.filter((t) => t.id !== id));
+    showToast('Email template deleted');
   }
 
   function handleExportCsv() {
-    const source = visibleCustomers.length > 0 ? visibleCustomers : customers;
+    const today = getTodayDateString();
+    if (activePage === 'customers') {
+      const source =
+        visiblePayingCustomers.length > 0 ? visiblePayingCustomers : payingCustomers;
+      if (source.length === 0) {
+        showToast('No customers to export yet');
+        return;
+      }
+      const csv = buildPayingCustomersCsv(source);
+      triggerTextDownload(
+        `shopsteward-customers-${today}.csv`,
+        csv,
+        'text/csv;charset=utf-8',
+      );
+      showToast(`Exported ${source.length} ${source.length === 1 ? 'customer' : 'customers'}`);
+      return;
+    }
+
+    const source = visibleLeads.length > 0 ? visibleLeads : leads;
     if (source.length === 0) {
-      showToast('No customers to export yet');
+      showToast('No leads to export yet');
       return;
     }
     const csv = buildCustomersCsv(source);
-    triggerTextDownload(
-      `shopsteward-customers-${getTodayDateString()}.csv`,
-      csv,
-      'text/csv;charset=utf-8',
-    );
-    showToast(`Exported ${source.length} ${source.length === 1 ? 'row' : 'rows'}`);
+    triggerTextDownload(`shopsteward-leads-${today}.csv`, csv, 'text/csv;charset=utf-8');
+    showToast(`Exported ${source.length} ${source.length === 1 ? 'lead' : 'leads'}`);
   }
 
   function handleHighlightDuplicate(phoneE164: string) {
-    setActivePage('customers');
-    setActiveFilter('all');
-    setCategoryFilter('all');
-    setSearchQuery('');
+    const existing = customers.find((c) => c.phone_e164 === phoneE164);
+    if (existing?.status === 'confirmed') {
+      setActivePage('customers');
+      setCustomerSubFilter('all');
+      setCustomerCategoryFilter('all');
+      setCustomerSearch('');
+    } else {
+      setActivePage('leads');
+      setActiveFilter('all');
+      setCategoryFilter('all');
+      setSearchQuery('');
+    }
     setHighlightedPhone(phoneE164);
     window.setTimeout(() => setHighlightedPhone(null), 4000);
   }
@@ -471,8 +756,15 @@ export default function App() {
     await supabase.auth.signOut();
   }
 
-  function focusQuickAdd() {
-    setActivePage('customers');
+  function focusPrimaryQuickAdd() {
+    if (activePage === 'customers') {
+      window.setTimeout(() => {
+        customerPhoneInputRef.current?.focus();
+        customerPhoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 30);
+      return;
+    }
+    setActivePage('leads');
     window.setTimeout(() => {
       phoneInputRef.current?.focus();
       phoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -503,7 +795,7 @@ export default function App() {
     return <AuthView />;
   }
 
-  // Gate 4: Signed in to Supabase, tables missing or permissions incomplete
+  // Gate 4: Signed in to Supabase, tables/columns missing or permissions incomplete
   if (schemaIssue) {
     return (
       <SupabaseSetupView
@@ -518,15 +810,22 @@ export default function App() {
 
   const breadcrumbLabel =
     activePage === 'templates'
-      ? 'WhatsApp templates'
-      : activeFilter === 'all'
-        ? 'All customers'
-        : activeFilter === 'due_today'
-          ? 'Due today'
-          : STATUS_MAP[activeFilter].label;
+      ? 'Templates'
+      : activePage === 'customers'
+        ? 'Customers'
+        : activeFilter === 'all'
+          ? 'All leads'
+          : activeFilter === 'due_today'
+            ? 'Due today'
+            : STATUS_MAP[activeFilter].label;
 
-  const hasActiveFilters =
+  const hasActiveLeadFilters =
     activeFilter !== 'all' || categoryFilter !== 'all' || searchQuery.trim().length > 0;
+
+  const hasActiveCustomerFilters =
+    customerSubFilter !== 'all' ||
+    customerCategoryFilter !== 'all' ||
+    customerSearch.trim().length > 0;
 
   function handleToggleSidebar() {
     setSidebarCollapsed((prev) => {
@@ -539,6 +838,13 @@ export default function App() {
       return next;
     });
   }
+
+  const subFilterTabs: { value: CustomerSubFilter; label: string; count: number }[] = [
+    { value: 'all', label: 'All', count: customerStats.total },
+    { value: 'active', label: 'Active', count: customerStats.active },
+    { value: 'renewing_soon', label: 'Renewing soon', count: customerStats.renewingSoon },
+    { value: 'expired', label: 'Expired', count: customerStats.expired },
+  ];
 
   return (
     <div className="min-h-screen flex bg-white text-slate-900">
@@ -559,9 +865,10 @@ export default function App() {
         onToggleCollapse={handleToggleSidebar}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSelectFilter={(filter) => {
-          setActivePage('customers');
+          setActivePage('leads');
           setActiveFilter(filter);
         }}
+        onSelectCustomers={() => setActivePage('customers')}
         onSelectTemplates={() => setActivePage('templates')}
         onExportCsv={handleExportCsv}
         onSignOut={() => void handleSignOut()}
@@ -591,11 +898,11 @@ export default function App() {
 
           <button
             type="button"
-            onClick={focusQuickAdd}
+            onClick={focusPrimaryQuickAdd}
             className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-900"
           >
             <Plus className="w-3.5 h-3.5" />
-            Add customer
+            {activePage === 'customers' ? 'Add customer' : 'Add lead'}
           </button>
         </header>
 
@@ -619,21 +926,313 @@ export default function App() {
 
           {activePage === 'templates' ? (
             <TemplatesView
+              initialTab={templatesInitialTab}
               templates={templates}
+              emailTemplates={emailTemplates}
               onCreate={handleCreateTemplate}
               onUpdate={handleUpdateTemplate}
               onDelete={handleDeleteTemplate}
+              onCreateEmail={handleCreateEmailTemplate}
+              onUpdateEmail={handleUpdateEmailTemplate}
+              onDeleteEmail={handleDeleteEmailTemplate}
             />
+          ) : activePage === 'customers' ? (
+            <>
+              {/* Customers summary strip */}
+              <div className="bg-emerald-900/15 border border-emerald-900/15 rounded-md overflow-hidden grid grid-cols-2 sm:grid-cols-4 gap-px">
+                <button
+                  type="button"
+                  onClick={() => setCustomerSubFilter('all')}
+                  className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent hover:from-[#0F5132]/[0.16] px-4 py-3.5 text-left transition-colors"
+                >
+                  <div className="text-xs font-medium text-emerald-950/70">Total customers</div>
+                  <div className="mt-1 text-2xl font-semibold tracking-tight text-[#0B2E22] tabular-nums">
+                    {customerStats.total}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCustomerSubFilter('renewing_soon')}
+                  className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent hover:from-[#0F5132]/[0.16] px-4 py-3.5 text-left transition-colors"
+                >
+                  <div className="text-xs font-medium text-emerald-950/70">Renewing soon</div>
+                  <div
+                    className={`mt-1 text-2xl font-semibold tracking-tight tabular-nums ${
+                      customerStats.renewingSoon > 0 ? 'text-amber-800' : 'text-[#0B2E22]'
+                    }`}
+                  >
+                    {customerStats.renewingSoon}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCustomerSubFilter('expired')}
+                  className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent hover:from-[#0F5132]/[0.16] px-4 py-3.5 text-left transition-colors"
+                >
+                  <div className="text-xs font-medium text-emerald-950/70">Expired</div>
+                  <div
+                    className={`mt-1 text-2xl font-semibold tracking-tight tabular-nums ${
+                      customerStats.expired > 0 ? 'text-red-700' : 'text-[#0B2E22]'
+                    }`}
+                  >
+                    {customerStats.expired}
+                  </div>
+                </button>
+
+                <div className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent px-4 py-3.5">
+                  <div className="text-xs font-medium text-emerald-950/70">Subscription value</div>
+                  <div className="mt-1 text-2xl font-semibold tracking-tight text-[#0F5132] tabular-nums truncate">
+                    {formatINR(customerStats.totalValue)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Direct add paying customer bar */}
+              <QuickAddCustomerRow
+                phoneInputRef={customerPhoneInputRef}
+                categorySuggestionsId={CATEGORY_DATALIST_ID}
+                onAdd={handleCreateCustomer}
+                onHighlightDuplicate={handleHighlightDuplicate}
+              />
+
+              {/* Sub-filters, search & sort toolbar */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="inline-flex items-center gap-1 p-1 bg-white/95 border border-emerald-900/15 rounded-md overflow-x-auto max-w-full">
+                  {subFilterTabs.map((tab) => {
+                    const active = customerSubFilter === tab.value;
+                    return (
+                      <button
+                        key={tab.value}
+                        type="button"
+                        onClick={() => setCustomerSubFilter(tab.value)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap tabular-nums ${
+                          active
+                            ? 'bg-emerald-900 text-white'
+                            : 'text-slate-700 hover:bg-emerald-900/5'
+                        }`}
+                      >
+                        {tab.label} ({tab.count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap">
+                  <div className="relative sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={customerSearch}
+                      onChange={(e) => setCustomerSearch(e.target.value)}
+                      placeholder="Search phone, name, email..."
+                      aria-label="Search customers"
+                      className="w-full h-9 pl-9 pr-8 text-sm text-slate-900 bg-white border border-slate-200 rounded-md placeholder:text-slate-400 focus:outline-none focus:border-emerald-900"
+                    />
+                    {customerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomerSearch('')}
+                        aria-label="Clear search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <select
+                      value={customerCategoryFilter}
+                      onChange={(e) => setCustomerCategoryFilter(e.target.value)}
+                      aria-label="Filter customers by category"
+                      className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-900"
+                    >
+                      <option value="all">All categories</option>
+                      {uniqueCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                      <option value="__uncategorized__">Uncategorized</option>
+                    </select>
+
+                    <select
+                      value={customerSortBy}
+                      onChange={(e) => setCustomerSortBy(e.target.value as CustomerSortOption)}
+                      aria-label="Sort customers"
+                      className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-900"
+                    >
+                      <option value="renewing_soon">Renewing soonest</option>
+                      <option value="newest_delivered">Newest delivered</option>
+                      <option value="highest_price">Highest price</option>
+                    </select>
+
+                    {hasActiveCustomerFilters && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomerSubFilter('all');
+                          setCustomerCategoryFilter('all');
+                          setCustomerSearch('');
+                        }}
+                        className="h-9 px-2.5 text-xs text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                      >
+                        Clear filters
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Customers subscription ledger */}
+              <div className="bg-white/95 border border-emerald-900/15 rounded-md overflow-hidden">
+                {loadingData ? (
+                  <div className="divide-y divide-slate-200">
+                    {[0, 1, 2].map((i) => (
+                      <div key={i} className="h-16 px-4 flex items-center gap-6">
+                        <div className="h-4 w-40 bg-slate-100 rounded animate-pulse" />
+                        <div className="h-4 w-24 bg-slate-100 rounded animate-pulse" />
+                        <div className="h-4 w-28 bg-slate-100 rounded animate-pulse hidden md:block" />
+                        <div className="h-4 flex-1 bg-slate-100 rounded animate-pulse hidden lg:block" />
+                      </div>
+                    ))}
+                  </div>
+                ) : visiblePayingCustomers.length === 0 ? (
+                  <div className="px-6 py-16 text-center space-y-3">
+                    <h2 className="text-base font-semibold text-slate-900">
+                      {payingCustomers.length === 0
+                        ? 'No paying customers yet'
+                        : 'No matching customers'}
+                    </h2>
+                    <p className="text-sm text-slate-500 max-w-md mx-auto">
+                      {payingCustomers.length === 0
+                        ? 'When an Advance lead gets delivered, click Deliver on their row to enter their subscription price and period — they will move here automatically with a live countdown. Or add a customer directly above.'
+                        : 'Try clearing your search or switching to another subscription filter.'}
+                    </p>
+                    <div className="pt-1 flex items-center justify-center gap-2">
+                      {payingCustomers.length === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePage('leads');
+                            setActiveFilter('advance');
+                          }}
+                          className="px-4 py-2 text-sm font-medium text-emerald-900 bg-white border border-emerald-900/30 hover:bg-emerald-900/5 rounded-md transition-colors"
+                        >
+                          View Advance leads
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomerSubFilter('all');
+                            setCustomerCategoryFilter('all');
+                            setCustomerSearch('');
+                          }}
+                          className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors"
+                        >
+                          Reset filters
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full border-collapse text-left">
+                        <thead>
+                          <tr className="border-b border-emerald-900/15 bg-[#0F5132]/[0.05] text-xs font-semibold text-emerald-950/75">
+                            <th scope="col" className="py-2.5 pl-4 pr-3 whitespace-nowrap">
+                              Customer
+                            </th>
+                            <th scope="col" className="py-2.5 px-3 whitespace-nowrap">
+                              Category
+                            </th>
+                            <th scope="col" className="py-2.5 px-3 whitespace-nowrap">
+                              Plan
+                            </th>
+                            <th scope="col" className="py-2.5 px-3 whitespace-nowrap">
+                              Start date
+                            </th>
+                            <th scope="col" className="py-2.5 px-3 whitespace-nowrap">
+                              Renewal date
+                            </th>
+                            <th scope="col" className="py-2.5 px-3 whitespace-nowrap">
+                              Countdown
+                            </th>
+                            <th scope="col" className="py-2.5 px-3 whitespace-nowrap">
+                              Notes
+                            </th>
+                            <th scope="col" className="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">
+                              Actions
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visiblePayingCustomers.map((customer) => (
+                            <PayingCustomerRow
+                              key={customer.id}
+                              customer={customer}
+                              highlighted={highlightedPhone === customer.phone_e164}
+                              categorySuggestionsId={CATEGORY_DATALIST_ID}
+                              onUpdate={handleUpdateCustomer}
+                              onDelete={handleDeleteCustomer}
+                              onOpenNotes={(c) => setNotesCustomerId(c.id)}
+                              onOpenWhatsApp={(c) => setWhatsAppCustomerId(c.id)}
+                              onOpenEmail={(c) => setEmailCustomerId(c.id)}
+                              onStartOrRenew={(c, mode) => setDeliverTarget({ customer: c, mode })}
+                            />
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="md:hidden">
+                      {visiblePayingCustomers.map((customer) => (
+                        <PayingCustomerCardMobile
+                          key={customer.id}
+                          customer={customer}
+                          highlighted={highlightedPhone === customer.phone_e164}
+                          categorySuggestionsId={CATEGORY_DATALIST_ID}
+                          onUpdate={handleUpdateCustomer}
+                          onDelete={handleDeleteCustomer}
+                          onOpenNotes={(c) => setNotesCustomerId(c.id)}
+                          onOpenWhatsApp={(c) => setWhatsAppCustomerId(c.id)}
+                          onOpenEmail={(c) => setEmailCustomerId(c.id)}
+                          onStartOrRenew={(c, mode) => setDeliverTarget({ customer: c, mode })}
+                        />
+                      ))}
+                    </div>
+
+                    <div className="px-4 py-2.5 border-t border-emerald-900/12 bg-[#0F5132]/[0.03] text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                      <span className="tabular-nums">
+                        Showing {visiblePayingCustomers.length} of {payingCustomers.length}{' '}
+                        {payingCustomers.length === 1 ? 'customer' : 'customers'}
+                      </span>
+                      <span className="hidden md:inline text-emerald-950/70">
+                        Renewing soon highlights plans due within 7 days
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
           ) : (
             <>
-              {/* Flat summary strip faded with brand forest green */}
+              {/* Leads summary strip faded with brand forest green */}
               <div className="bg-emerald-900/15 border border-emerald-900/15 rounded-md overflow-hidden grid grid-cols-2 sm:grid-cols-4 gap-px">
-                <div className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent px-4 py-3.5">
-                  <div className="text-xs font-medium text-emerald-950/70">Total customers</div>
+                <button
+                  type="button"
+                  onClick={() => setActiveFilter('all')}
+                  className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent hover:from-[#0F5132]/[0.16] px-4 py-3.5 text-left transition-colors"
+                >
+                  <div className="text-xs font-medium text-emerald-950/70">Total leads</div>
                   <div className="mt-1 text-2xl font-semibold tracking-tight text-[#0B2E22] tabular-nums">
                     {counts.all}
                   </div>
-                </div>
+                </button>
 
                 <button
                   type="button"
@@ -650,22 +1249,30 @@ export default function App() {
                   </div>
                 </button>
 
-                <div className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent px-4 py-3.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveFilter('advance')}
+                  className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent hover:from-[#0F5132]/[0.16] px-4 py-3.5 text-left transition-colors"
+                >
                   <div className="text-xs font-medium text-emerald-950/70">Advance collected</div>
                   <div className="mt-1 text-2xl font-semibold tracking-tight text-[#0F5132] tabular-nums truncate">
                     {formatINR(totalAdvanceCollected)}
                   </div>
-                </div>
+                </button>
 
-                <div className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent px-4 py-3.5">
-                  <div className="text-xs font-medium text-emerald-950/70">Confirmed</div>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('customers')}
+                  className="bg-white/95 bg-gradient-to-br from-[#0F5132]/[0.11] via-[#0F5132]/[0.04] to-transparent hover:from-[#0F5132]/[0.16] px-4 py-3.5 text-left transition-colors"
+                >
+                  <div className="text-xs font-medium text-emerald-950/70">Customers</div>
                   <div className="mt-1 text-2xl font-semibold tracking-tight text-[#0B2E22] tabular-nums">
-                    {counts.byStatus.confirmed}
+                    {counts.customers}
                   </div>
-                </div>
+                </button>
               </div>
 
-              {/* Quick manual add row */}
+              {/* Quick manual add lead row */}
               <QuickAddRow
                 phoneInputRef={phoneInputRef}
                 categorySuggestionsId={CATEGORY_DATALIST_ID}
@@ -682,7 +1289,7 @@ export default function App() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search phone, name, category, or note..."
-                    aria-label="Search customers"
+                    aria-label="Search leads"
                     className="w-full h-9 pl-9 pr-8 text-sm text-slate-900 bg-white border border-slate-200 rounded-md placeholder:text-slate-400 focus:outline-none focus:border-emerald-900"
                   />
                   {searchQuery && (
@@ -701,7 +1308,7 @@ export default function App() {
                   <select
                     value={categoryFilter}
                     onChange={(e) => setCategoryFilter(e.target.value)}
-                    aria-label="Filter by category"
+                    aria-label="Filter leads by category"
                     className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-900"
                   >
                     <option value="all">All categories</option>
@@ -716,7 +1323,7 @@ export default function App() {
                   <select
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as SortOption)}
-                    aria-label="Sort customers"
+                    aria-label="Sort leads"
                     className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-900"
                   >
                     <option value="newest">Newest added</option>
@@ -725,7 +1332,7 @@ export default function App() {
                     <option value="highest_advance">Highest advance</option>
                   </select>
 
-                  {hasActiveFilters && (
+                  {hasActiveLeadFilters && (
                     <button
                       type="button"
                       onClick={() => {
@@ -741,7 +1348,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Customer ledger */}
+              {/* Leads ledger */}
               <div className="bg-white/95 border border-emerald-900/15 rounded-md overflow-hidden">
                 {loadingData ? (
                   <div className="divide-y divide-slate-200">
@@ -755,27 +1362,25 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                ) : visibleCustomers.length === 0 ? (
+                ) : visibleLeads.length === 0 ? (
                   <div className="px-6 py-16 text-center space-y-3">
                     <h2 className="text-base font-semibold text-slate-900">
-                      {customers.length === 0
-                        ? 'No customers logged yet'
-                        : 'No matching customers'}
+                      {leads.length === 0 ? 'No leads logged yet' : 'No matching leads'}
                     </h2>
                     <p className="text-sm text-slate-500 max-w-md mx-auto">
-                      {customers.length === 0
-                        ? 'Type a +91 phone number and category in the bar above to create your first row. Every entry supports inline status updates, INR advances, timestamped notes, and WhatsApp.'
+                      {leads.length === 0
+                        ? 'Type a +91 phone number and category in the bar above to create your first lead. Once an Advance lead is ready, click Deliver to move them to Customers.'
                         : 'Try clearing your search or switching to another status or category filter.'}
                     </p>
                     <div className="pt-1">
-                      {customers.length === 0 ? (
+                      {leads.length === 0 ? (
                         <button
                           type="button"
-                          onClick={focusQuickAdd}
+                          onClick={focusPrimaryQuickAdd}
                           className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-md transition-colors"
                         >
                           <Plus className="w-4 h-4" />
-                          Add first customer
+                          Add first lead
                         </button>
                       ) : (
                         <button
@@ -826,7 +1431,7 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {visibleCustomers.map((customer) => (
+                          {visibleLeads.map((customer) => (
                             <CustomerRow
                               key={customer.id}
                               customer={customer}
@@ -836,6 +1441,7 @@ export default function App() {
                               onDelete={handleDeleteCustomer}
                               onOpenNotes={(c) => setNotesCustomerId(c.id)}
                               onOpenWhatsApp={(c) => setWhatsAppCustomerId(c.id)}
+                              onDeliver={(c) => setDeliverTarget({ customer: c, mode: 'deliver' })}
                             />
                           ))}
                         </tbody>
@@ -844,7 +1450,7 @@ export default function App() {
 
                     {/* Mobile stacked rows */}
                     <div className="md:hidden">
-                      {visibleCustomers.map((customer) => (
+                      {visibleLeads.map((customer) => (
                         <CustomerCardMobile
                           key={customer.id}
                           customer={customer}
@@ -854,17 +1460,19 @@ export default function App() {
                           onDelete={handleDeleteCustomer}
                           onOpenNotes={(c) => setNotesCustomerId(c.id)}
                           onOpenWhatsApp={(c) => setWhatsAppCustomerId(c.id)}
+                          onDeliver={(c) => setDeliverTarget({ customer: c, mode: 'deliver' })}
                         />
                       ))}
                     </div>
 
                     <div className="px-4 py-2.5 border-t border-emerald-900/12 bg-[#0F5132]/[0.03] text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
                       <span className="tabular-nums">
-                        Showing {visibleCustomers.length} of {customers.length}{' '}
-                        {customers.length === 1 ? 'customer' : 'customers'}
+                        Showing {visibleLeads.length} of {leads.length}{' '}
+                        {leads.length === 1 ? 'lead' : 'leads'}
                       </span>
                       <span className="hidden md:inline text-emerald-950/70">
-                        Auto next call: New 1-3-7-14d · Interested 2-4-7-14d · Advance 3d · Hold 7-14d
+                        Set status to Advance + enter ₹ to unlock Deliver · Auto next call: New
+                        1-3-7-14d · Interested 2-4-7-14d · Advance 3d · Hold 7-14d
                       </span>
                     </div>
                   </>
@@ -884,6 +1492,10 @@ export default function App() {
           onUpdateCustomer={handleUpdateCustomer}
           onNotesChanged={handleNotesChanged}
           onOpenWhatsApp={(c) => setWhatsAppCustomerId(c.id)}
+          onOpenEmail={(c) => {
+            if (c.status === 'confirmed') setEmailCustomerId(c.id);
+          }}
+          onDeliverOrRenew={(c, mode) => setDeliverTarget({ customer: c, mode })}
         />
       )}
 
@@ -892,7 +1504,29 @@ export default function App() {
         templates={templates}
         onClose={() => setWhatsAppCustomerId(null)}
         onLogOutreach={handleLogWhatsApp}
-        onManageTemplates={() => setActivePage('templates')}
+        onManageTemplates={() => {
+          setTemplatesInitialTab('whatsapp');
+          setActivePage('templates');
+        }}
+      />
+
+      <EmailModal
+        customer={emailCustomer}
+        templates={emailTemplates}
+        onClose={() => setEmailCustomerId(null)}
+        onSaveEmail={handleSaveCustomerEmail}
+        onLogEmail={handleLogEmail}
+        onManageTemplates={() => {
+          setTemplatesInitialTab('email');
+          setActivePage('templates');
+        }}
+      />
+
+      <DeliverModal
+        customer={deliverTarget?.customer ?? null}
+        mode={deliverTarget?.mode ?? 'deliver'}
+        onClose={() => setDeliverTarget(null)}
+        onConfirm={handleConfirmDeliverOrRenew}
       />
 
       {toast && (
