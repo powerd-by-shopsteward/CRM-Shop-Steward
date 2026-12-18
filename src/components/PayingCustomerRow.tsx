@@ -24,6 +24,7 @@ import {
   formatShortDateTime,
   getSubscriptionStatus,
   getTodayDateString,
+  isValidCalendarDate,
   isValidEmail,
   normalizeIndianPhone,
   parseAdvanceAmount,
@@ -61,6 +62,8 @@ export function PayingCustomerRow({
     customer.subscription_price > 0 ? String(customer.subscription_price) : '',
   );
   const [editingPrice, setEditingPrice] = useState(false);
+  const [startDraft, setStartDraft] = useState(customer.subscription_start_at ?? '');
+  const [renewDraft, setRenewDraft] = useState(customer.subscription_renews_at ?? '');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -83,6 +86,14 @@ export function PayingCustomerRow({
       setPriceDraft(customer.subscription_price > 0 ? String(customer.subscription_price) : '');
     }
   }, [customer.subscription_price, editingPrice]);
+
+  useEffect(() => {
+    setStartDraft(customer.subscription_start_at ?? '');
+  }, [customer.subscription_start_at]);
+
+  useEffect(() => {
+    setRenewDraft(customer.subscription_renews_at ?? '');
+  }, [customer.subscription_renews_at]);
 
   const sub = getSubscriptionStatus(customer);
 
@@ -305,33 +316,70 @@ export function PayingCustomerRow({
       </td>
 
       {/* Start date */}
-      <td className="py-2.5 px-3 align-top whitespace-nowrap min-w-[120px]">
-        <label className="relative inline-flex items-center h-8 cursor-pointer">
-          <span
-            className={`text-xs tabular-nums hover:underline ${
-              customer.subscription_start_at ? 'text-slate-700' : 'text-slate-400'
-            }`}
-          >
-            {customer.subscription_start_at
-              ? formatCalendarDate(customer.subscription_start_at)
-              : 'Set start'}
-          </span>
+      <td className="py-2.5 px-3 align-top whitespace-nowrap min-w-[148px]">
+        <label className="inline-flex items-center">
           <input
             type="date"
-            value={customer.subscription_start_at ?? ''}
-            onChange={(e) => handleStartDateChange(e.target.value)}
+            min="1970-01-01"
+            max="2100-12-31"
+            value={startDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setStartDraft(next);
+              if (next === '' || isValidCalendarDate(next)) {
+                handleStartDateChange(next);
+              }
+            }}
+            onBlur={() => {
+              if (startDraft && !isValidCalendarDate(startDraft)) {
+                setStartDraft(customer.subscription_start_at ?? '');
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setStartDraft(customer.subscription_start_at ?? '');
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            title="Set start date (recalculates renewal date)"
             aria-label={`Subscription start date for ${customer.phone_display}`}
-            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+            className={`h-8 w-[138px] px-2 -ml-2 text-xs bg-transparent border border-slate-200/80 hover:border-emerald-900/50 focus:border-emerald-900 focus:bg-white rounded tabular-nums cursor-pointer focus:outline-none ${
+              startDraft ? 'text-slate-800' : 'text-slate-400'
+            }`}
           />
         </label>
       </td>
 
       {/* Renewal date */}
-      <td className="py-2.5 px-3 align-top whitespace-nowrap min-w-[120px]">
-        <label className="relative inline-flex items-center h-8 cursor-pointer">
-          <span
-            className={`text-xs tabular-nums hover:underline ${
-              customer.subscription_renews_at
+      <td className="py-2.5 px-3 align-top whitespace-nowrap min-w-[148px]">
+        <label className="inline-flex items-center">
+          <input
+            type="date"
+            min="1970-01-01"
+            max="2100-12-31"
+            value={renewDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setRenewDraft(next);
+              if (next === '' || isValidCalendarDate(next)) {
+                handleRenewalDateChange(next);
+              }
+            }}
+            onBlur={() => {
+              if (renewDraft && !isValidCalendarDate(renewDraft)) {
+                setRenewDraft(customer.subscription_renews_at ?? '');
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setRenewDraft(customer.subscription_renews_at ?? '');
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            title="Set renewal date"
+            aria-label={`Subscription renewal date for ${customer.phone_display}`}
+            className={`h-8 w-[138px] px-2 -ml-2 text-xs bg-transparent border border-slate-200/80 hover:border-emerald-900/50 focus:border-emerald-900 focus:bg-white rounded tabular-nums cursor-pointer focus:outline-none ${
+              renewDraft
                 ? sub.state === 'expired'
                   ? 'text-red-700 font-medium'
                   : sub.state === 'renewing_soon'
@@ -339,17 +387,6 @@ export function PayingCustomerRow({
                     : 'text-slate-900 font-medium'
                 : 'text-slate-400'
             }`}
-          >
-            {customer.subscription_renews_at
-              ? formatCalendarDate(customer.subscription_renews_at)
-              : 'Set renewal'}
-          </span>
-          <input
-            type="date"
-            value={customer.subscription_renews_at ?? ''}
-            onChange={(e) => handleRenewalDateChange(e.target.value)}
-            aria-label={`Subscription renewal date for ${customer.phone_display}`}
-            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
           />
         </label>
       </td>
@@ -508,6 +545,8 @@ export function PayingCustomerCardMobile({
   const [categoryDraft, setCategoryDraft] = useState(customer.category);
   const [emailDraft, setEmailDraft] = useState(customer.email);
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [startDraft, setStartDraft] = useState(customer.subscription_start_at ?? '');
+  const [renewDraft, setRenewDraft] = useState(customer.subscription_renews_at ?? '');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -518,6 +557,14 @@ export function PayingCustomerCardMobile({
     setEmailDraft(customer.email);
     setEmailError(null);
   }, [customer.email]);
+
+  useEffect(() => {
+    setStartDraft(customer.subscription_start_at ?? '');
+  }, [customer.subscription_start_at]);
+
+  useEffect(() => {
+    setRenewDraft(customer.subscription_renews_at ?? '');
+  }, [customer.subscription_renews_at]);
 
   const sub = getSubscriptionStatus(customer);
 
@@ -624,29 +671,95 @@ export function PayingCustomerCardMobile({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-900/10 text-xs">
-        <div>
-          <span className="block text-[11px] text-slate-500">Plan</span>
+      <div className="space-y-2.5 pt-2.5 border-t border-emerald-900/10 text-xs">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11px] text-slate-500">Plan</span>
           <span className="font-semibold text-slate-900 tabular-nums">
             {customer.subscription_price > 0 ? formatINR(customer.subscription_price) : '—'}
-          </span>
-          {customer.subscription_days > 0 && (
-            <span className="block text-[11px] text-slate-500 tabular-nums">
-              {customer.subscription_days} days
-            </span>
-          )}
-        </div>
-        <div>
-          <span className="block text-[11px] text-slate-500">Start</span>
-          <span className="text-slate-800 tabular-nums">
-            {formatCalendarDate(customer.subscription_start_at)}
+            {customer.subscription_days > 0 && (
+              <span className="font-normal text-slate-500"> · {customer.subscription_days} days</span>
+            )}
           </span>
         </div>
-        <div>
-          <span className="block text-[11px] text-slate-500">Renews</span>
-          <span className="font-medium text-slate-900 tabular-nums">
-            {formatCalendarDate(customer.subscription_renews_at)}
-          </span>
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] text-slate-500 mb-1">Start date</label>
+            <input
+              type="date"
+              min="1970-01-01"
+              max="2100-12-31"
+              value={startDraft}
+              onChange={(e) => {
+                const next = e.target.value;
+                setStartDraft(next);
+                if (next === '') {
+                  if (customer.subscription_start_at !== null) {
+                    void onUpdate(customer.id, { subscription_start_at: null });
+                  }
+                  return;
+                }
+                if (isValidCalendarDate(next) && next !== customer.subscription_start_at) {
+                  const patch: UpdateCustomerInput = { subscription_start_at: next };
+                  if (customer.subscription_days > 0) {
+                    patch.subscription_renews_at = addDaysToDateString(
+                      next,
+                      customer.subscription_days,
+                    );
+                  }
+                  void onUpdate(customer.id, patch);
+                }
+              }}
+              onBlur={() => {
+                if (startDraft && !isValidCalendarDate(startDraft)) {
+                  setStartDraft(customer.subscription_start_at ?? '');
+                }
+              }}
+              aria-label={`Subscription start date for ${customer.phone_display}`}
+              className="w-full h-9 px-2 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:outline-none focus:border-emerald-900 tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-500 mb-1">Renewal date</label>
+            <input
+              type="date"
+              min="1970-01-01"
+              max="2100-12-31"
+              value={renewDraft}
+              onChange={(e) => {
+                const next = e.target.value;
+                setRenewDraft(next);
+                if (next === '') {
+                  if (customer.subscription_renews_at !== null) {
+                    void onUpdate(customer.id, { subscription_renews_at: null });
+                  }
+                  return;
+                }
+                if (isValidCalendarDate(next) && next !== customer.subscription_renews_at) {
+                  const patch: UpdateCustomerInput = { subscription_renews_at: next };
+                  if (customer.subscription_start_at) {
+                    const gap = diffCalendarDays(customer.subscription_start_at, next);
+                    if (gap >= 1 && gap <= 3650) {
+                      patch.subscription_days = gap;
+                    }
+                  }
+                  void onUpdate(customer.id, patch);
+                }
+              }}
+              onBlur={() => {
+                if (renewDraft && !isValidCalendarDate(renewDraft)) {
+                  setRenewDraft(customer.subscription_renews_at ?? '');
+                }
+              }}
+              aria-label={`Subscription renewal date for ${customer.phone_display}`}
+              className={`w-full h-9 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:outline-none focus:border-emerald-900 tabular-nums ${
+                sub.state === 'expired'
+                  ? 'text-red-700 font-medium'
+                  : sub.state === 'renewing_soon'
+                    ? 'text-amber-700 font-medium'
+                    : 'text-slate-900 font-medium'
+              }`}
+            />
+          </div>
         </div>
       </div>
 
@@ -745,9 +858,18 @@ export function QuickAddCustomerRow({
   const [category, setCategory] = useState('');
   const [price, setPrice] = useState('');
   const [periodDays, setPeriodDays] = useState<string>('30');
+  const [startDate, setStartDate] = useState<string>(() => getTodayDateString());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicateE164, setDuplicateE164] = useState<string | null>(null);
+
+  const today = getTodayDateString();
+  const previewDaysNum = Number(periodDays) || 0;
+  const previewPriceParsed = parseAdvanceAmount(price);
+  const showStartPreview =
+    previewDaysNum > 0 &&
+    isValidCalendarDate(startDate) &&
+    ((previewPriceParsed.valid && previewPriceParsed.value > 0) || startDate !== today);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -774,8 +896,14 @@ export function QuickAddCustomerRow({
     }
 
     const daysNum = Number(periodDays) || 0;
-    const today = getTodayDateString();
-    const hasPlan = parsedPrice.value > 0 && daysNum > 0;
+    const currentToday = getTodayDateString();
+    const hasCustomStart = Boolean(startDate) && startDate !== currentToday;
+    const hasPlan = daysNum > 0 && (parsedPrice.value > 0 || hasCustomStart);
+
+    if (hasPlan && !isValidCalendarDate(startDate)) {
+      setError('Enter a valid start date.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -787,11 +915,13 @@ export function QuickAddCustomerRow({
         category: category.trim(),
         status: 'confirmed',
         advance_amount: 0,
-        delivered_at: new Date().toISOString(),
+        delivered_at: hasPlan
+          ? new Date(`${startDate}T00:00:00`).toISOString()
+          : new Date().toISOString(),
         subscription_price: parsedPrice.value,
         subscription_days: hasPlan ? daysNum : 0,
-        subscription_start_at: hasPlan ? today : null,
-        subscription_renews_at: hasPlan ? addDaysToDateString(today, daysNum) : null,
+        subscription_start_at: hasPlan ? startDate : null,
+        subscription_renews_at: hasPlan ? addDaysToDateString(startDate, daysNum) : null,
       });
 
       setPhone('');
@@ -800,6 +930,7 @@ export function QuickAddCustomerRow({
       setCategory('');
       setPrice('');
       setPeriodDays('30');
+      setStartDate(getTodayDateString());
       phoneInputRef.current?.focus();
     } catch (err) {
       if (err instanceof CrmError && err.code === 'DUPLICATE_PHONE') {
@@ -899,6 +1030,27 @@ export function QuickAddCustomerRow({
           <option value="0">No plan yet</option>
         </select>
 
+        {periodDays !== '0' && (
+          <div className="xl:w-48 shrink-0 flex items-center h-10 bg-slate-50 border border-slate-300 rounded-md focus-within:bg-white focus-within:border-emerald-900 focus-within:ring-2 focus-within:ring-emerald-900/15 overflow-hidden">
+            <span className="pl-2.5 pr-2 text-xs text-slate-600 border-r border-slate-200 h-full flex items-center select-none whitespace-nowrap">
+              Start
+            </span>
+            <input
+              type="date"
+              min="1970-01-01"
+              max="2100-12-31"
+              value={startDate}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                if (error) setError(null);
+              }}
+              title="Start date (change for existing/old customers)"
+              aria-label="Subscription start date"
+              className="w-full h-full px-2 text-xs text-slate-900 bg-transparent focus:outline-none tabular-nums cursor-pointer"
+            />
+          </div>
+        )}
+
         <button
           type="submit"
           disabled={submitting}
@@ -908,6 +1060,13 @@ export function QuickAddCustomerRow({
           {submitting ? 'Saving' : 'Add'}
         </button>
       </div>
+
+      {showStartPreview && !error && (
+        <p className="text-xs text-slate-500 tabular-nums">
+          Starts {formatCalendarDate(startDate)} · Renews{' '}
+          {formatCalendarDate(addDaysToDateString(startDate, previewDaysNum))}
+        </p>
+      )}
 
       {error && (
         <div role="alert" className="text-xs text-red-700 flex items-center gap-2">

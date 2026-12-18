@@ -6,6 +6,7 @@ import {
   formatCalendarDate,
   formatINR,
   getTodayDateString,
+  isValidCalendarDate,
   parseAdvanceAmount,
   parseSubscriptionDays,
 } from '../lib/format';
@@ -25,6 +26,7 @@ export function DeliverModal({ customer, mode, onClose, onConfirm }: DeliverModa
   const [validatedPrice, setValidatedPrice] = useState<number>(0);
   const [selectedPreset, setSelectedPreset] = useState<number | 'custom'>(30);
   const [customDays, setCustomDays] = useState('');
+  const [startDate, setStartDate] = useState<string>(() => getTodayDateString());
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -46,6 +48,14 @@ export function DeliverModal({ customer, mode, onClose, onConfirm }: DeliverModa
       setSelectedPreset(30);
       setCustomDays('');
     }
+
+    const currentToday = getTodayDateString();
+    const shouldExtend =
+      mode === 'renew' &&
+      Boolean(customer.subscription_renews_at) &&
+      (customer.subscription_renews_at as string) > currentToday;
+    setStartDate(shouldExtend ? (customer.subscription_renews_at as string) : currentToday);
+
     setError(null);
     setSubmitting(false);
   }, [customer, mode]);
@@ -66,13 +76,14 @@ export function DeliverModal({ customer, mode, onClose, onConfirm }: DeliverModa
     mode === 'renew' &&
     Boolean(customer.subscription_renews_at) &&
     (customer.subscription_renews_at as string) > today;
-  const startDate = extendsFutureRenewal ? (customer.subscription_renews_at as string) : today;
+  const validStartDate = isValidCalendarDate(startDate);
 
   const resolvedDays =
     selectedPreset === 'custom' ? parseSubscriptionDays(customDays) : { valid: true, value: selectedPreset };
-  const previewRenewalDate = resolvedDays.valid
-    ? addDaysToDateString(startDate, resolvedDays.value)
-    : null;
+  const previewRenewalDate =
+    resolvedDays.valid && validStartDate
+      ? addDaysToDateString(startDate, resolvedDays.value)
+      : null;
 
   const title =
     mode === 'deliver'
@@ -98,6 +109,10 @@ export function DeliverModal({ customer, mode, onClose, onConfirm }: DeliverModa
     setError(null);
     if (!resolvedDays.valid) {
       setError('Enter a valid number of days (1 to 3,650).');
+      return;
+    }
+    if (!isValidCalendarDate(startDate)) {
+      setError('Enter a valid start date.');
       return;
     }
     setSubmitting(true);
@@ -126,7 +141,7 @@ export function DeliverModal({ customer, mode, onClose, onConfirm }: DeliverModa
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-md bg-white border border-slate-200 rounded-md overflow-hidden">
+      <div className="relative z-10 w-full max-w-md max-h-[92vh] overflow-y-auto bg-white border border-slate-200 rounded-md">
         <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -296,6 +311,46 @@ export function DeliverModal({ customer, mode, onClose, onConfirm }: DeliverModa
                 )}
               </div>
 
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="deliver-start-date"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Start date
+                  </label>
+                  {startDate !== today && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartDate(today);
+                        if (error) setError(null);
+                      }}
+                      className="text-xs text-emerald-900 hover:underline"
+                    >
+                      Set to today
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="deliver-start-date"
+                  type="date"
+                  min="1970-01-01"
+                  max="2100-12-31"
+                  value={startDate}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  className="w-full h-10 px-3 text-sm text-slate-900 bg-slate-50 border border-slate-300 rounded-md focus:bg-white focus:outline-none focus:border-emerald-900 focus:ring-2 focus:ring-emerald-900/15 tabular-nums"
+                />
+                <p className="text-xs text-slate-500">
+                  {extendsFutureRenewal && startDate === customer.subscription_renews_at
+                    ? 'Extends from the current renewal date so no remaining paid days are lost.'
+                    : 'Pick an earlier date if this is an existing customer.'}
+                </p>
+              </div>
+
               {previewRenewalDate && (
                 <div className="border-t border-slate-200 pt-3 space-y-1 text-xs">
                   <div className="flex items-center justify-between text-slate-700 tabular-nums">
@@ -304,11 +359,6 @@ export function DeliverModal({ customer, mode, onClose, onConfirm }: DeliverModa
                       Renews {formatCalendarDate(previewRenewalDate)}
                     </span>
                   </div>
-                  {extendsFutureRenewal && (
-                    <p className="text-slate-500">
-                      Extends from the current renewal date so no remaining paid days are lost.
-                    </p>
-                  )}
                   {mode === 'deliver' && (
                     <p className="text-slate-500">
                       This moves the contact from All leads to Customers and starts the countdown.

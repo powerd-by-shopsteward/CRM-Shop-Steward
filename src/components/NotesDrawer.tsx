@@ -20,12 +20,14 @@ import {
   type WhatsAppLog,
 } from '../types/crm';
 import {
+  addDaysToDateString,
   buildTelUrl,
   formatCalendarDate,
   formatFullDateTime,
   formatINR,
   formatShortDateTime,
   getSubscriptionStatus,
+  isValidCalendarDate,
   isValidEmail,
   normalizeIndianPhone,
   parseAdvanceAmount,
@@ -86,6 +88,7 @@ export function NotesDrawer({
   const [emailError, setEmailError] = useState<string | null>(null);
   const [categoryDraft, setCategoryDraft] = useState('');
   const [advanceDraft, setAdvanceDraft] = useState('');
+  const [startDateDraft, setStartDateDraft] = useState('');
 
   const isPayingCustomer = customer?.status === 'confirmed';
 
@@ -98,6 +101,7 @@ export function NotesDrawer({
     setEmailError(null);
     setCategoryDraft(customer.category);
     setAdvanceDraft(customer.advance_amount > 0 ? String(customer.advance_amount) : '');
+    setStartDateDraft(customer.subscription_start_at ?? '');
     setNewNote('');
     setEditingNoteId(null);
     setConfirmDeleteNoteId(null);
@@ -186,12 +190,14 @@ export function NotesDrawer({
     setCategoryDraft(customer.category);
     setPhoneDraft(customer.phone_display);
     setAdvanceDraft(customer.advance_amount > 0 ? String(customer.advance_amount) : '');
+    setStartDateDraft(customer.subscription_start_at ?? '');
   }, [
     customer?.name,
     customer?.email,
     customer?.category,
     customer?.phone_display,
     customer?.advance_amount,
+    customer?.subscription_start_at,
   ]);
 
   useEffect(() => {
@@ -399,32 +405,69 @@ export function NotesDrawer({
                 </button>
               </div>
 
-              {sub.state !== 'none' && (
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-900/10 text-xs">
+              {(sub.state !== 'none' || customer.subscription_start_at) && (
+                <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-emerald-900/10 text-xs items-end">
                   <div>
-                    <span className="block text-[11px] text-slate-500">Started</span>
-                    <span className="text-slate-800 tabular-nums">
-                      {formatCalendarDate(customer.subscription_start_at)}
-                    </span>
+                    <label
+                      htmlFor="drawer-subscription-start"
+                      className="block text-[11px] text-slate-600 mb-1"
+                    >
+                      Start date
+                    </label>
+                    <input
+                      id="drawer-subscription-start"
+                      type="date"
+                      min="1970-01-01"
+                      max="2100-12-31"
+                      value={startDateDraft}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setStartDateDraft(next);
+                        if (next === '') {
+                          if (customer.subscription_start_at !== null) {
+                            void onUpdateCustomer(customer.id, { subscription_start_at: null });
+                          }
+                          return;
+                        }
+                        if (isValidCalendarDate(next) && next !== customer.subscription_start_at) {
+                          const patch: UpdateCustomerInput = { subscription_start_at: next };
+                          if (customer.subscription_days > 0) {
+                            patch.subscription_renews_at = addDaysToDateString(
+                              next,
+                              customer.subscription_days,
+                            );
+                          }
+                          void onUpdateCustomer(customer.id, patch);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (startDateDraft && !isValidCalendarDate(startDateDraft)) {
+                          setStartDateDraft(customer.subscription_start_at ?? '');
+                        }
+                      }}
+                      className="w-full h-8 px-2 text-xs text-slate-900 bg-white border border-slate-300/90 rounded focus:outline-none focus:border-emerald-900 tabular-nums"
+                    />
                   </div>
-                  <div>
-                    <span className="block text-[11px] text-slate-500">Renews</span>
-                    <span className="font-medium text-slate-900 tabular-nums">
-                      {formatCalendarDate(customer.subscription_renews_at)}
+                  <div className="flex flex-col justify-center min-h-8">
+                    <span className="text-[11px] text-slate-500">
+                      Renews{' '}
+                      <span className="font-medium text-slate-900 tabular-nums">
+                        {formatCalendarDate(customer.subscription_renews_at)}
+                      </span>
                     </span>
-                  </div>
-                  <div>
-                    <span className="block text-[11px] text-slate-500">Status</span>
                     <span
                       className={`font-semibold tabular-nums ${
                         sub.state === 'expired'
                           ? 'text-red-700'
                           : sub.state === 'renewing_soon'
                             ? 'text-amber-700'
-                            : 'text-emerald-900'
+                            : sub.state === 'active'
+                              ? 'text-emerald-900'
+                              : 'text-slate-500'
                       }`}
                     >
                       {sub.primary}
+                      {sub.hint ? ` · ${sub.hint}` : ''}
                     </span>
                   </div>
                 </div>

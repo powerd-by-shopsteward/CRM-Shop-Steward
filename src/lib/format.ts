@@ -280,6 +280,20 @@ export function buildGmailComposeUrl(email: string, subject: string, body: strin
   return `https://mail.google.com/mail/?${parts.join('&')}`;
 }
 
+export function isValidCalendarDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [year, month, day] = dateStr.split('-').map(Number);
+  if (year < 1970 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const date = new Date(year, month - 1, day);
+  return (
+    date.getFullYear() === year &&
+    date.getMonth() === month - 1 &&
+    date.getDate() === day
+  );
+}
+
 export function addDaysToDateString(dateStr: string, days: number): string {
   const parts = dateStr.split('-').map(Number);
   if (parts.length !== 3 || parts.some((p) => Number.isNaN(p))) {
