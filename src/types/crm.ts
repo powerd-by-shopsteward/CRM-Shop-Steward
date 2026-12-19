@@ -25,7 +25,7 @@ export type SortOption = 'newest' | 'oldest_call' | 'next_followup' | 'highest_a
 
 export type CustomerSortOption = 'renewing_soon' | 'newest_delivered' | 'highest_price';
 
-export type ActivePage = 'leads' | 'customers' | 'templates';
+export type ActivePage = 'today' | 'leads' | 'customers' | 'restaurants' | 'templates';
 
 export interface StatusMeta {
   value: CustomerStatus;

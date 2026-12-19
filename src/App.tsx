@@ -58,8 +58,36 @@ import { DeliverModal } from './components/DeliverModal';
 import { EmailModal } from './components/EmailModal';
 import { TemplatesView } from './components/TemplatesView';
 import { BrandLogo } from './components/BrandLogo';
+import { RestaurantsView } from './components/RestaurantsView';
+import { RestaurantEmailModal } from './components/RestaurantEmailModal';
+import { TodayDashboard } from './components/TodayDashboard';
+import {
+  fetchRestaurants,
+  isRestaurantUrgent,
+  type ShopStewardRestaurant,
+} from './lib/restaurantRepository';
 
 const CATEGORY_DATALIST_ID = 'shopsteward-category-suggestions';
+const ACTIVE_PAGE_STORAGE_KEY = 'shopsteward_active_page_v1';
+const VALID_ACTIVE_PAGES = new Set<ActivePage>([
+  'today',
+  'leads',
+  'customers',
+  'restaurants',
+  'templates',
+]);
+
+function readSavedActivePage(): ActivePage {
+  try {
+    const saved = window.localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
+    if (saved && VALID_ACTIVE_PAGES.has(saved as ActivePage)) {
+      return saved as ActivePage;
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return 'today';
+}
 
 export default function App() {
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
@@ -76,7 +104,21 @@ export default function App() {
   const [dataError, setDataError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const [activePage, setActivePage] = useState<ActivePage>('leads');
+  const [activePage, setActivePage] = useState<ActivePage>(() => readSavedActivePage());
+  const [restaurantExportSignal, setRestaurantExportSignal] = useState(0);
+  const [restaurants, setRestaurants] = useState<ShopStewardRestaurant[]>([]);
+  const [restaurantsLoading, setRestaurantsLoading] = useState(false);
+  const [restaurantsRefreshing, setRestaurantsRefreshing] = useState(false);
+  const [restaurantsError, setRestaurantsError] = useState<string | null>(null);
+  const [emailRestaurantId, setEmailRestaurantId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, activePage);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [activePage]);
   const [activeFilter, setActiveFilter] = useState<SidebarFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -152,7 +194,10 @@ export default function App() {
         setNotesCustomerId(null);
         setWhatsAppCustomerId(null);
         setEmailCustomerId(null);
+        setEmailRestaurantId(null);
         setDeliverTarget(null);
+        setRestaurants([]);
+        setRestaurantsError(null);
       }
     });
 
@@ -173,6 +218,37 @@ export default function App() {
     }
     return null;
   }, [userId, localPreview]);
+
+  const loadRestaurants = useCallback(
+    async (isManualRefresh = false) => {
+      if (!isSupabaseConfigured || !userId) {
+        setRestaurantsLoading(false);
+        setRestaurantsRefreshing(false);
+        return;
+      }
+      if (isManualRefresh) {
+        setRestaurantsRefreshing(true);
+      } else {
+        setRestaurantsLoading(true);
+      }
+      setRestaurantsError(null);
+      try {
+        const data = await fetchRestaurants();
+        setRestaurants(data);
+        if (isManualRefresh) {
+          showToast('Restaurants refreshed');
+        }
+      } catch (err) {
+        setRestaurantsError(
+          err instanceof Error ? err.message : 'Unable to load restaurants from Supabase.',
+        );
+      } finally {
+        setRestaurantsLoading(false);
+        setRestaurantsRefreshing(false);
+      }
+    },
+    [userId, showToast],
+  );
 
   const loadWorkspace = useCallback(async () => {
     if (!repo) return;
@@ -204,6 +280,12 @@ export default function App() {
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured && userId) {
+      void loadRestaurants(false);
+    }
+  }, [userId, loadRestaurants]);
 
   const leads = useMemo(
     () => customers.filter((c) => c.status !== 'confirmed'),
@@ -244,6 +326,15 @@ export default function App() {
     };
   }, [payingCustomers]);
 
+  const restaurantsUrgentCount = useMemo(() => {
+    const today = getTodayDateString();
+    let count = 0;
+    for (const r of restaurants) {
+      if (isRestaurantUrgent(r, today)) count += 1;
+    }
+    return count;
+  }, [restaurants]);
+
   const counts: FilterCounts = useMemo(() => {
     const byStatus: Record<LeadStatus, number> = {
       new: 0,
@@ -258,14 +349,23 @@ export default function App() {
       byStatus[key] += 1;
       if (isCustomerDueToday(c)) dueToday += 1;
     }
+    const renewingOrExpired = customerStats.renewingSoon + customerStats.expired;
     return {
+      todayUrgent: dueToday + renewingOrExpired + restaurantsUrgentCount,
       all: leads.length,
       due_today: dueToday,
       customers: payingCustomers.length,
-      renewingOrExpired: customerStats.renewingSoon + customerStats.expired,
+      renewingOrExpired,
+      restaurantsUrgent: restaurantsUrgentCount,
       byStatus,
     };
-  }, [leads, payingCustomers.length, customerStats.renewingSoon, customerStats.expired]);
+  }, [
+    leads,
+    payingCustomers.length,
+    customerStats.renewingSoon,
+    customerStats.expired,
+    restaurantsUrgentCount,
+  ]);
 
   const totalAdvanceCollected = useMemo(() => {
     let sum = 0;
@@ -707,6 +807,10 @@ export default function App() {
   }
 
   function handleExportCsv() {
+    if (activePage === 'restaurants') {
+      setRestaurantExportSignal((n) => n + 1);
+      return;
+    }
     const today = getTodayDateString();
     if (activePage === 'customers') {
       const source =
@@ -811,15 +915,19 @@ export default function App() {
   }
 
   const breadcrumbLabel =
-    activePage === 'templates'
-      ? 'Templates'
-      : activePage === 'customers'
-        ? 'Customers'
-        : activeFilter === 'all'
-          ? 'All leads'
-          : activeFilter === 'due_today'
-            ? 'Due today'
-            : STATUS_MAP[activeFilter].label;
+    activePage === 'today'
+      ? 'Today'
+      : activePage === 'templates'
+        ? 'Templates'
+        : activePage === 'restaurants'
+          ? 'Shop Steward Restaurant'
+          : activePage === 'customers'
+            ? 'Customers'
+            : activeFilter === 'all'
+              ? 'All leads'
+              : activeFilter === 'due_today'
+                ? 'Due today'
+                : STATUS_MAP[activeFilter].label;
 
   const hasActiveLeadFilters =
     activeFilter !== 'all' || categoryFilter !== 'all' || searchQuery.trim().length > 0;
@@ -866,11 +974,13 @@ export default function App() {
         mobileOpen={mobileMenuOpen}
         onToggleCollapse={handleToggleSidebar}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        onSelectToday={() => setActivePage('today')}
         onSelectFilter={(filter) => {
           setActivePage('leads');
           setActiveFilter(filter);
         }}
         onSelectCustomers={() => setActivePage('customers')}
+        onSelectRestaurants={() => setActivePage('restaurants')}
         onSelectTemplates={() => setActivePage('templates')}
         onExportCsv={handleExportCsv}
         onSignOut={() => void handleSignOut()}
@@ -899,14 +1009,16 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={focusPrimaryQuickAdd}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-900"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {activePage === 'customers' ? 'Add customer' : 'Add lead'}
-          </button>
+          {activePage !== 'restaurants' && (
+            <button
+              type="button"
+              onClick={focusPrimaryQuickAdd}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium text-white bg-emerald-900 hover:bg-emerald-950 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-900"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {activePage === 'customers' ? 'Add customer' : 'Add lead'}
+            </button>
+          )}
         </header>
 
         <main className="flex-1 w-full px-4 sm:px-6 py-5 space-y-5 max-w-[1600px]">
@@ -927,7 +1039,54 @@ export default function App() {
             </div>
           )}
 
-          {activePage === 'templates' ? (
+          {activePage === 'today' ? (
+            <TodayDashboard
+              leads={leads}
+              payingCustomers={payingCustomers}
+              restaurants={restaurants}
+              restaurantsLoading={restaurantsLoading}
+              restaurantsError={restaurantsError}
+              onRetryRestaurants={() => void loadRestaurants(true)}
+              onNavigateLeadsDue={() => {
+                setActiveFilter('due_today');
+                setActivePage('leads');
+              }}
+              onNavigateLeadStatus={(status) => {
+                setActiveFilter(status);
+                setActivePage('leads');
+              }}
+              onNavigateCustomers={(filter) => {
+                setCustomerSubFilter(filter);
+                setActivePage('customers');
+              }}
+              onNavigateRestaurants={() => setActivePage('restaurants')}
+              onAddLead={focusPrimaryQuickAdd}
+              onOpenNotes={(c) => setNotesCustomerId(c.id)}
+              onOpenWhatsApp={(c) => setWhatsAppCustomerId(c.id)}
+              onOpenCustomerEmail={(c) => setEmailCustomerId(c.id)}
+              onRenewCustomer={(c) => setDeliverTarget({ customer: c, mode: 'renew' })}
+              onDeliverLead={(c) => setDeliverTarget({ customer: c, mode: 'deliver' })}
+              onOpenRestaurantEmail={(r) => setEmailRestaurantId(r.user_id)}
+              onOpenSupabaseSetup={() => setLocalPreview(false)}
+            />
+          ) : activePage === 'restaurants' ? (
+            <RestaurantsView
+              rows={restaurants}
+              loading={restaurantsLoading}
+              refreshing={restaurantsRefreshing}
+              error={restaurantsError}
+              exportSignal={restaurantExportSignal}
+              onRefresh={() => void loadRestaurants(true)}
+              onRestaurantUpdated={(updated) =>
+                setRestaurants((prev) =>
+                  prev.map((r) => (r.user_id === updated.user_id ? updated : r)),
+                )
+              }
+              onOpenEmail={(r) => setEmailRestaurantId(r.user_id)}
+              onToast={showToast}
+              onOpenSupabaseSetup={() => setLocalPreview(false)}
+            />
+          ) : activePage === 'templates' ? (
             <TemplatesView
               initialTab={templatesInitialTab}
               templates={templates}
@@ -1530,6 +1689,16 @@ export default function App() {
         mode={deliverTarget?.mode ?? 'deliver'}
         onClose={() => setDeliverTarget(null)}
         onConfirm={handleConfirmDeliverOrRenew}
+      />
+
+      <RestaurantEmailModal
+        restaurant={
+          emailRestaurantId
+            ? restaurants.find((r) => r.user_id === emailRestaurantId) ?? null
+            : null
+        }
+        onClose={() => setEmailRestaurantId(null)}
+        onToast={showToast}
       />
 
       {toast && (

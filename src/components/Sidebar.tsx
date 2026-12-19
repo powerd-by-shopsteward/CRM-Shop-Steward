@@ -2,12 +2,14 @@ import {
   CalendarClock,
   Database,
   Download,
+  LayoutDashboard,
   LogOut,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
   UserCheck,
   Users,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import {
@@ -19,10 +21,12 @@ import {
 import { BrandLogo } from './BrandLogo';
 
 export interface FilterCounts {
+  todayUrgent: number;
   all: number;
   due_today: number;
   customers: number;
   renewingOrExpired: number;
+  restaurantsUrgent: number;
   byStatus: Record<LeadStatus, number>;
 }
 
@@ -36,8 +40,10 @@ interface SidebarProps {
   mobileOpen: boolean;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
+  onSelectToday: () => void;
   onSelectFilter: (filter: SidebarFilter) => void;
   onSelectCustomers: () => void;
+  onSelectRestaurants: () => void;
   onSelectTemplates: () => void;
   onExportCsv: () => void;
   onSignOut: () => void;
@@ -62,13 +68,20 @@ export function Sidebar({
   mobileOpen,
   onToggleCollapse,
   onCloseMobile,
+  onSelectToday,
   onSelectFilter,
   onSelectCustomers,
+  onSelectRestaurants,
   onSelectTemplates,
   onExportCsv,
   onSignOut,
   onOpenSupabaseSetup,
 }: SidebarProps) {
+  function pickToday() {
+    onSelectToday();
+    onCloseMobile();
+  }
+
   function pickFilter(filter: SidebarFilter) {
     onSelectFilter(filter);
     onCloseMobile();
@@ -76,6 +89,11 @@ export function Sidebar({
 
   function pickCustomers() {
     onSelectCustomers();
+    onCloseMobile();
+  }
+
+  function pickRestaurants() {
+    onSelectRestaurants();
     onCloseMobile();
   }
 
@@ -145,6 +163,31 @@ export function Sidebar({
           <div className="space-y-1">
             {isCompact ? (
               <>
+                <button
+                  type="button"
+                  onClick={pickToday}
+                  title={`Today (${counts.todayUrgent} action items)`}
+                  aria-label={`Today, ${counts.todayUrgent} action items`}
+                  className={`w-full flex flex-col items-center justify-center py-2 rounded-md transition-colors ${
+                    activePage === 'today' ? activeTabClass : inactiveTabClass
+                  }`}
+                >
+                  <LayoutDashboard className="w-4 h-4" />
+                  <span
+                    className={`mt-0.5 text-[10px] leading-none tabular-nums ${
+                      activePage === 'today'
+                        ? counts.todayUrgent > 0
+                          ? 'text-amber-800 font-semibold'
+                          : 'text-[#0F5132]'
+                        : counts.todayUrgent > 0
+                          ? 'text-amber-300 font-semibold'
+                          : 'text-emerald-200/80'
+                    }`}
+                  >
+                    {counts.todayUrgent}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => pickFilter('all')}
@@ -219,9 +262,53 @@ export function Sidebar({
                     {counts.customers}
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={pickRestaurants}
+                  title={`Shop Steward Restaurant (${counts.restaurantsUrgent} urgent)`}
+                  aria-label={`Shop Steward Restaurant, ${counts.restaurantsUrgent} urgent`}
+                  className={`w-full flex flex-col items-center justify-center py-2 rounded-md transition-colors ${
+                    activePage === 'restaurants' ? activeTabClass : inactiveTabClass
+                  }`}
+                >
+                  <UtensilsCrossed className="w-4 h-4" />
+                  {counts.restaurantsUrgent > 0 && (
+                    <span
+                      className={`mt-0.5 text-[10px] leading-none font-semibold tabular-nums ${
+                        activePage === 'restaurants' ? 'text-amber-800' : 'text-amber-300'
+                      }`}
+                    >
+                      {counts.restaurantsUrgent}
+                    </span>
+                  )}
+                </button>
               </>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={pickToday}
+                  className={`w-full flex items-center justify-between px-3 py-2 text-sm rounded-md transition-colors whitespace-nowrap ${
+                    activePage === 'today' ? activeTabClass : inactiveTabClass
+                  }`}
+                >
+                  <span>Today</span>
+                  <span
+                    className={`text-xs tabular-nums ${
+                      activePage === 'today'
+                        ? counts.todayUrgent > 0
+                          ? 'text-amber-800 font-semibold'
+                          : 'text-[#0F5132]'
+                        : counts.todayUrgent > 0
+                          ? 'text-amber-300 font-semibold'
+                          : 'text-emerald-200/80'
+                    }`}
+                  >
+                    {counts.todayUrgent}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => pickFilter('all')}
@@ -289,6 +376,25 @@ export function Sidebar({
                   >
                     {counts.customers}
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={pickRestaurants}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-sm rounded-md transition-colors whitespace-nowrap ${
+                    activePage === 'restaurants' ? activeTabClass : inactiveTabClass
+                  }`}
+                >
+                  <span className="truncate">Shop Steward Restaurant</span>
+                  {counts.restaurantsUrgent > 0 && (
+                    <span
+                      className={`text-xs font-semibold tabular-nums shrink-0 ${
+                        activePage === 'restaurants' ? 'text-amber-800' : 'text-amber-300'
+                      }`}
+                    >
+                      {counts.restaurantsUrgent}
+                    </span>
+                  )}
                 </button>
               </>
             )}
